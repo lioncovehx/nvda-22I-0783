@@ -2,6 +2,8 @@
 
 This service estimates the probability that NVDA closes higher on the next trading session. The [instructor brief](ASSIGNMENT.md) defines the lab requirements and replay protocol.
 
+**Instructor access:** [Open the live replay setup page](https://guess.theworkpc.com/setup). Enter the market API base URL and token. The app reads the session ID automatically.
+
 ## Operator quickstart
 
 ### Offline deployment
