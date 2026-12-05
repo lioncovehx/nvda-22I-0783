@@ -30,6 +30,8 @@ curl -fsS http://127.0.0.1:8000/agent/status
 
 The app runs one market poller and separate background workers for training and delivery. Missing or malformed bars can prevent a prediction, and distribution shifts can degrade probability quality. This research service estimates direction with uncertainty and provides no guarantee of returns.
 
+The latency histogram measures from observing OPEN through completion of the first submission attempt. It includes fetching and validating the bars. Polling time, subsequent prediction retries and restart downtime are excluded.
+
 The app polls automatically. `WAITING` awaits an OPEN release. `OPEN` validates the event data and submits a prediction or an abstention. When available, the original receipt is recorded in `last_receipt_id`. `CLOSED` and `FINISHED` allow pending receipt and evidence processing. Run a single replay app instance for the session. The optional `make train` command in replay evaluates the visible snapshot. The background worker handles automatic retraining and promotion.
 
 | Local endpoint | Expected response and action |

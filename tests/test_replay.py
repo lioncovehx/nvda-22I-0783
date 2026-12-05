@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import time
@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 import requests
+from fastapi import Request
 
 from mock_market import create_mock
 from src.agent import Agent
@@ -172,6 +173,113 @@ def test_replay_recovers_lost_receipt_across_event_rollover(
     assert [a["receipt"]["receipt_id"] for a in attempts if a["receipt"]] == ["mock-evt-2", "mock-evt-1"]
     settled = json.loads((agent.root / "outcomes.json").read_text())
     assert {o["event_id"]: o["truth"] for o in settled.values()} == {"evt-1": 0}
+    app = create_app()
+    app.state.agent = Agent.from_env()
+    request = Request({"type": "http", "app": app})
+    routes = {route.path: route.endpoint for route in app.routes}
+    assert routes["/prediction/latest"](request)["event_id"] == "evt-1"
+    assert routes["/agent/status"](request)["last_receipt_id"] == "mock-evt-1"
+
+
+def test_retry_before_next_poll_and_first_attempt_latency(market, monkeypatch):
+    state, advance = market
+    advance()
+    wall_start = time.time()
+    elapsed = [0.0]
+    monkeypatch.setattr(time, "time", lambda: wall_start + elapsed[0])
+    monkeypatch.setattr(time, "monotonic", lambda: elapsed[0])
+    state.deadline = datetime.fromtimestamp(wall_start + 6, timezone.utc).isoformat()
+    send = requests.Session.send
+    polls = []
+    posts = []
+
+    def delayed_send(client, request, **kwargs):
+        if request.path_url == "/v1/session":
+            polls.append(elapsed[0])
+            elapsed[0] += 2
+        elif request.path_url.startswith("/v1/bars?"):
+            elapsed[0] += .5
+        elif request.path_url == "/v1/predictions":
+            posts.append((elapsed[0], request.body, kwargs["timeout"]))
+            if len(posts) == 1:
+                elapsed[0] += 1.25
+                response = requests.Response()
+                response.status_code = 503
+                response.headers["Retry-After"] = "1"
+                return response
+        response = send(client, request, **kwargs)
+        if request.path_url == "/v1/session":
+            response._content = json.dumps(dict(response.json(), poll_seconds=5)).encode()
+        return response
+
+    monkeypatch.setattr(requests.Session, "send", delayed_send)
+    agent = Agent.from_env()
+    agent.tick()
+    assert state.predictions == {}
+    assert agent.interval == 5
+
+    class RetryWake:
+        def clear(self):
+            pass
+
+        def wait(self, delay):
+            if delay is None:
+                agent.halt.set()
+            else:
+                elapsed[0] += delay
+
+    agent.retry_wake = RetryWake()
+    agent._retry_predictions()
+    assert polls == [0.0]
+    assert [p[0] for p in posts] == [2.5, 4.75]
+    assert posts[1][1] == posts[0][1]
+    assert posts[1][2] == pytest.approx(1.25)
+    assert state.predictions["evt-1"][1]["status"] == "ACCEPTED"
+
+    app = create_app()
+    app.state.agent = Agent.from_env()
+    request = Request({"type": "http", "app": app})
+    metrics = next(route.endpoint for route in app.routes if route.path == "/metrics")(request).body.decode()
+    assert "nvda_prediction_latency_seconds_count 1\n" in metrics
+    assert "nvda_prediction_latency_seconds_sum 1.75\n" in metrics
+
+
+@pytest.mark.parametrize("retry_after", [1, 5])
+def test_transient_snapshot_retry_respects_event_deadline(market, monkeypatch, retry_after):
+    state, advance = market
+    advance()
+    now = [time.time()]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    state.deadline = datetime.fromtimestamp(now[0] + 3, timezone.utc).isoformat()
+    send = requests.Session.send
+    timeouts = []
+
+    def rate_limit_snapshot(client, request, **kwargs):
+        if request.path_url.startswith("/v1/bars?"):
+            timeouts.append(kwargs["timeout"])
+            if len(timeouts) == 1:
+                response = requests.Response()
+                response.status_code = 429
+                response.headers["Retry-After"] = str(retry_after)
+                return response
+        return send(client, request, **kwargs)
+
+    monkeypatch.setattr(requests.Session, "send", rate_limit_snapshot)
+    agent = Agent.from_env()
+
+    def wait(delay):
+        now[0] += delay
+
+    monkeypatch.setattr(agent.halt, "wait", wait)
+    if retry_after == 1:
+        agent.tick()
+        assert timeouts == pytest.approx([3, 2])
+        assert set(state.predictions) == {"evt-1"}
+    else:
+        with pytest.raises(requests.HTTPError):
+            agent.tick()
+        assert timeouts == pytest.approx([3])
+        assert state.predictions == {}
 
 
 def test_replay_app_startup_polls_automatically(market):

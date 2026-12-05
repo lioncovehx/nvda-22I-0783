@@ -14,9 +14,7 @@ def _metrics(agent):
     retrains = Counter()
     validation_failures = 0
     bounds = (0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 90)
-    buckets = Counter()
-    latency_sum = 0.0
-    latency_count = 0
+    latencies = delivery.prediction_latencies()
     path = delivery.root / "agent_events.jsonl"
     if path.exists():
         with path.open(encoding="utf-8") as traces:
@@ -36,13 +34,10 @@ def _metrics(agent):
                 elif action == "TRAIN" and outcome == "FAILED":
                     retrains["failed"] += 1
                 if action in ("PREDICT", "ABSTAIN"):
+                    # Keep samples from traces created before first-attempt timing was persisted in SQLite.
                     latency = event["details"].get("latency_seconds")
                     if isinstance(latency, (int, float)) and math.isfinite(latency) and latency >= 0:
-                        latency_count += 1
-                        latency_sum += latency
-                        for bound in bounds:
-                            if latency <= bound:
-                                buckets[bound] += 1
+                        latencies.append(latency)
 
     lines = ["# TYPE nvda_predictions_total counter"]
     for status in ("PREDICTED", "ABSTAINED"):
@@ -60,11 +55,12 @@ def _metrics(agent):
         lines.append(f'nvda_model_retrains_total{{outcome="{outcome}"}} {retrains[outcome]}')
     lines.append("# TYPE nvda_prediction_latency_seconds histogram")
     for bound in bounds:
-        lines.append(f'nvda_prediction_latency_seconds_bucket{{le="{bound}"}} {buckets[bound]}')
+        count = sum(latency <= bound for latency in latencies)
+        lines.append(f'nvda_prediction_latency_seconds_bucket{{le="{bound}"}} {count}')
     lines.extend([
-        f'nvda_prediction_latency_seconds_bucket{{le="+Inf"}} {latency_count}',
-        f"nvda_prediction_latency_seconds_count {latency_count}",
-        f"nvda_prediction_latency_seconds_sum {latency_sum}",
+        f'nvda_prediction_latency_seconds_bucket{{le="+Inf"}} {len(latencies)}',
+        f"nvda_prediction_latency_seconds_count {len(latencies)}",
+        f"nvda_prediction_latency_seconds_sum {sum(latencies, 0.0)}",
     ])
     return "\n".join(lines) + "\n"
 

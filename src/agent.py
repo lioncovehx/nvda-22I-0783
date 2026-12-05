@@ -1,4 +1,4 @@
-"""Replay listener. A single poller owns decisions; training and evidence run separately."""
+"""Replay listener with independent prediction retries, training and evidence delivery."""
 import hashlib
 import json
 import math
@@ -67,6 +67,7 @@ class Agent:
         self.adapter = Adapter(self.root, self.delivery, drift_policy)
         self.saved = load(self.root / "listener.json", {})
         self.halt = threading.Event()
+        self.retry_wake = None
         self.threads = []
 
     def status(self):
@@ -87,9 +88,9 @@ class Agent:
         except (OSError, ValueError, KeyError):
             return False
 
-    def _get(self, path):
+    def _get(self, path, *, timeout=3):
         response = requests.get(self.url + path, headers={"Authorization":"Bearer " + self.token},
-                                timeout=3, allow_redirects=False)
+                                timeout=timeout, allow_redirects=False)
         if response.status_code in (401,403):
             raise PermissionError("Instructor rejected credentials or identity")
         if response.status_code in (429,503):
@@ -98,13 +99,34 @@ class Agent:
             try:
                 delay = float(wait)
             except ValueError:
-                delay = parsedate_to_datetime(wait).timestamp() - time.time()
-            self.resume_get = time.time() + max(0,delay)
+                try:
+                    delay = parsedate_to_datetime(wait).timestamp() - time.time()
+                except (ValueError, TypeError, OverflowError):
+                    delay = 1
+            self.resume_get = time.time() + (max(0, delay) if math.isfinite(delay) else 1)
         response.raise_for_status()
         return response.json()
 
-    def _snapshot(self, session):
-        reply = self._get(f"/v1/bars?limit={self.limit}")
+    def _snapshot(self, session, *, deadline=None):
+        while not self.halt.is_set():
+            now = time.time()
+            remaining = deadline - now if deadline is not None else 3
+            if remaining <= 0:
+                return None
+            try:
+                reply = self._get(f"/v1/bars?limit={self.limit}", timeout=min(3, remaining))
+                break
+            except (requests.ConnectionError, requests.Timeout, requests.HTTPError) as exc:
+                status = exc.response.status_code if isinstance(exc, requests.HTTPError) else None
+                if deadline is None or status not in (None, 408, 429, 500, 502, 503, 504):
+                    raise
+                now = time.time()
+                retry_at = self.resume_get if status in (429, 503) else now + 1
+                if retry_at >= deadline or now >= deadline:
+                    raise
+                self.halt.wait(max(0, retry_at - now))
+        else:
+            return None
         if any(reply.get(k) != session.get(k) for k in ("session_id","event_id","as_of")):
             return None
         archive = self.root / "snapshots"
@@ -158,8 +180,7 @@ class Agent:
         else:
             self.adapter.refresh_history(bars)
 
-    def _decide(self,s,reply,ref):
-        start = time.monotonic()
+    def _decide(self,s,reply,ref,processing_started):
         eid=s["event_id"]
         bars=reply.get("bars")
         m=load(self.active,{})
@@ -202,9 +223,9 @@ class Agent:
                      probability_up=prob,model_version=version,model_sha256=m.get("model_sha256") if version else None,
                      trained_through=m.get("trained_through") if version else None,data_sha256=digest,
                      drift_detected=bool(drift),reason_code=reason)
-        self.delivery.queue_prediction(payload,s["deadline_utc"])
+        self.delivery.queue_prediction(payload,s["deadline_utc"],processing_started=processing_started)
         action="PREDICT" if prob is not None else "ABSTAIN"
-        trace(eid,action,reason,version,{"latency_seconds":time.monotonic()-start,"snapshot":ref})
+        trace(eid,action,reason,version,{"snapshot":ref})
         self.saved.update(action=action,event=eid,drift=bool(drift))
 
     def tick(self):
@@ -223,6 +244,7 @@ class Agent:
         if (s.get("session_id"),s.get("symbol"),s.get("mode"))!=(self.session,"NVDA","REPLAY"):
             raise ValueError("Unexpected instructor session identity")
         phase=s["phase"]
+        processing_started = time.monotonic()
         if phase not in ("OPEN","WAITING","CLOSED","FINISHED"):
             raise ValueError("Unknown session phase")
         if s.get("poll_seconds") is not None:
@@ -232,24 +254,32 @@ class Agent:
         cutoff = s.get("evidence_deadline_utc")
         if cutoff and cutoff != self.saved.get("cutoff"):
             self.saved["cutoff"]=cutoff
+            if self.retry_wake is not None:
+                self.retry_wake.set()
             save(self.root / "listener.json",self.saved)
         current = None
         if phase=="OPEN":
             eid=s["event_id"]
             if not eid or date.fromisoformat(s["next_session"])<=date.fromisoformat(s["as_of"]):
                 raise ValueError("Invalid event identity or target date")
-            if datetime.fromisoformat(s["deadline_utc"]).timestamp()>time.time():
+            deadline = datetime.fromisoformat(s["deadline_utc"]).timestamp()
+            if deadline>time.time():
                 current = eid
+                started = None
                 if not self.delivery.prediction(eid):
-                    packet=self._snapshot(s)
-                    if packet is None:
+                    packet=self._snapshot(s, deadline=deadline)
+                    if packet is None or time.time() >= deadline:
                         if self._recover(exclude_event=current):
                             save(self.root / "listener.json",self.saved)
                         return
-                    self._decide(s,*packet)
-                if self.delivery.flush_predictions(eid, deadline_utc=self.saved.get("cutoff")):
+                    self._decide(s,*packet,processing_started)
+                    started = processing_started
+                if self.delivery.flush_predictions(eid, deadline_utc=self.saved.get("cutoff"),
+                                                   processing_started=started):
                     self.saved["action"]="SUBMIT"
                     self.saved.setdefault("handled_receipts", []).append(eid)
+                if self.retry_wake is not None:
+                    self.retry_wake.set()
         elif phase=="FINISHED":
             self._ensure_finished_cutoff()
             packet=self._snapshot(s)
@@ -277,10 +307,13 @@ class Agent:
         if not self.saved.get("cutoff"):
             self.saved["cutoff"] = datetime.fromtimestamp(time.time() + 600, timezone.utc).isoformat()
             save(self.root / "listener.json",self.saved)
+            if self.retry_wake is not None:
+                self.retry_wake.set()
 
     def _recover(self, *, exclude_event=None):
-        self.delivery.flush_predictions(recover=True, deadline_utc=self.saved.get("cutoff"),
-                                        exclude_event_id=exclude_event)
+        if self.retry_wake is None:
+            self.delivery.flush_predictions(recover=True, deadline_utc=self.saved.get("cutoff"),
+                                             exclude_event_id=exclude_event)
         # A restart can occur after a receipt is committed and before outcomes are refreshed.
         handled = self.saved.setdefault("handled_receipts", [])
         handled_ids = set(handled)
@@ -292,8 +325,27 @@ class Agent:
             return False
         for eid in unhandled:
             self._settle_released(eid, visible)
+            if eid == self.saved.get("event"):
+                self.saved["action"] = "SUBMIT"
             handled.append(eid)
         return True
+
+    def _retry_predictions(self):
+        while True:
+            self.retry_wake.clear()
+            if self.halt.is_set():
+                return
+            try:
+                cutoff = self.saved.get("cutoff")
+                due = self.delivery.next_prediction_retry(cutoff)
+                delay = None if due is None else due - time.time()
+                if delay is not None and delay <= 0:
+                    self.delivery.flush_predictions(recover=True, deadline_utc=cutoff)
+                    continue
+            except Exception as exc:
+                self.delivery.trace(None,"ERROR","FAILED",None,{"error_type":type(exc).__name__})
+                delay = 1
+            self.retry_wake.wait(None if delay is None else min(delay, threading.TIMEOUT_MAX))
 
     def work(self):
         if self.mode=="replay":
@@ -322,6 +374,12 @@ class Agent:
 
     def start(self):
         if self.mode=="replay":
+            if self.saved.get("phase") == "FINISHED":
+                self._ensure_finished_cutoff()
+            self.retry_wake = threading.Event()
+            retry = threading.Thread(target=self._retry_predictions, daemon=True)
+            retry.start()
+            self.threads.append(retry)
             for fn,delay in [(self.tick,lambda:self.interval),
                              (self._adapt,lambda:1),
                              (lambda:self.delivery.flush_evidence(self.saved.get("cutoff")),lambda:1)]:
@@ -331,5 +389,7 @@ class Agent:
 
     def stop(self):
         self.halt.set()
+        if self.retry_wake is not None:
+            self.retry_wake.set()
         for thread in self.threads:
             thread.join(timeout=4)

@@ -164,8 +164,11 @@ def test_recovery_respects_cutoff_and_skips_never_attempted(monkeypatch, tmp_pat
     assert client.flush_predictions("e1") == 0
     restarted = service(tmp_path)
     clock[0] = 14.
+    assert restarted.next_prediction_retry(20) == 15
     assert restarted.flush_predictions(recover=True, deadline_utc=20) == 0
     clock[0] = 15.
+    assert restarted.next_prediction_retry(14) is None
+    assert restarted.next_prediction_retry(15) is None
     assert restarted.flush_predictions(recover=True, deadline_utc=15) == 0
     assert restarted.flush_predictions(recover=True, deadline_utc=20) == 1
     assert restarted.flush_predictions(recover=True, deadline_utc=20) == 0
