@@ -26,7 +26,7 @@ fi
 update_app() {
   APP_IMAGE="$1" timeout 60 "${compose[@]}" up -d --no-deps --no-build --pull never app &&
     curl --fail --silent --show-error --output /dev/null --retry 20 --retry-delay 2 \
-      --retry-connrefused --max-time 3 --retry-max-time 45 http://127.0.0.1:8000/ready
+      --retry-all-errors --max-time 3 --retry-max-time 45 http://127.0.0.1:8000/ready
 }
 
 if [[ -n "$registry_auth" ]]; then
