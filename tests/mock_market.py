@@ -9,28 +9,34 @@ from fastapi.responses import JSONResponse
 from src.data import read_csv
 
 
-def create_mock():
-    dataset = Path(os.environ.get("DATASET_PATH", "data/nvda.csv"))
-    rows = read_csv(dataset)
+def create_mock(scenario=None):
     token = os.environ.get("MARKET_API_TOKEN") or "mock-token"
     session = os.environ.get("SESSION_ID") or "mock-session"
     student = os.environ.get("ROLL_NO") or "demo"
-    phases = ["WAITING", "OPEN", "CLOSED", "OPEN", "OPEN", "FINISHED"]
-    offsets = [0, 1, 1, 2, 3, 4]
-    end = len(rows)
-    day = date.fromisoformat(rows[-1]["date"])
-    for increment in (1.0, -0.5, 0.25, 1.5):
-        day += timedelta(days=1)
-        while day.weekday() >= 5:
+    if scenario is None:
+        dataset = Path(os.environ.get("DATASET_PATH", "data/nvda.csv"))
+        rows = read_csv(dataset)
+        phases = ["WAITING", "OPEN", "CLOSED", "OPEN", "OPEN", "FINISHED"]
+        offsets = [0, 1, 1, 2, 3, 4]
+        end = len(rows)
+        day = date.fromisoformat(rows[-1]["date"])
+        for increment in (1.0, -0.5, 0.25, 1.5):
             day += timedelta(days=1)
-        previous = rows[-1]
-        close = previous["close"] + increment
-        rows.append(dict(date=day.isoformat(), open=previous["close"], close=close,
-                         low=min(close, previous["close"]) - 0.1,
-                         high=max(close, previous["close"]) + 0.1, volume=previous["volume"]))
+            while day.weekday() >= 5:
+                day += timedelta(days=1)
+            previous = rows[-1]
+            close = previous["close"] + increment
+            rows.append(dict(date=day.isoformat(), open=previous["close"], close=close,
+                             low=min(close, previous["close"]) - 0.1,
+                             high=max(close, previous["close"]) + 0.1, volume=previous["volume"]))
+    else:
+        rows, end, open_offsets = scenario
+        phases = ["WAITING", *(["OPEN"] * len(open_offsets)), "FINISHED"]
+        offsets = [0, *open_offsets, open_offsets[-1] + 1]
 
     app = FastAPI()
     state = app.state
+    state.scenario = scenario
     state.index = 0
     state.deadline = None
     state.mismatch = False
@@ -61,7 +67,7 @@ def create_mock():
         current = release()
         count = end + offsets[state.index]
         visible = rows[max(0, count - limit):count]
-        if state.index == 3:
+        if scenario is None and state.index == 3:
             visible[-1] = visible[-1] | {"close": None}
         return dict(session_id=session, as_of=current["as_of"], bars=visible,
                     event_id="mismatched" if state.mismatch else current["event_id"])
@@ -79,7 +85,12 @@ def create_mock():
                 raise HTTPException(409, "conflicting duplicate")
             return JSONResponse(receipt)
         current = release()
-        if not evidence:
+        if evidence:
+            released = {f"evt-{i}" for phase, i in zip(phases[:state.index+1], offsets)
+                        if phase == "OPEN"}
+            if payload["event_id"] is not None and payload["event_id"] not in released:
+                raise HTTPException(422, "unknown triggering event")
+        else:
             if (current["phase"] != "OPEN" or key != current["event_id"]
                     or datetime.now(timezone.utc) >= datetime.fromisoformat(state.deadline)):
                 raise HTTPException(409, "event closed or stale")

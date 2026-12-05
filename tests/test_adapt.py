@@ -17,8 +17,8 @@ def history(n, high_volume_after):
 
 def manifest(version, passed=True):
     return dict(model_version=version, model_sha256=version, model_path=version,
-                data_version="snapshot", trained_through="2020-04-01",
-                mlflow_run_id="run", gate={"passed": passed}, metrics={"brier": 0.2})
+                data_version="snapshot", data_sha256="snapshot", trained_through="2020-04-01",
+                mlflow_run_id="run", gate={"passed": passed, "last_target": "2020-04-02"}, metrics={"brier": 0.2})
 
 
 @pytest.mark.parametrize("passed", [True, False])
@@ -27,7 +27,8 @@ def test_block_resume_and_keep_single_decision(tmp_path, monkeypatch, passed):
     root = tmp_path / "models"
     a = adapt.Adapter(root, delivery)
     active = root / "active.json"
-    active.write_text(json.dumps(manifest("incumbent")))
+    incumbent = manifest("incumbent")
+    active.write_text(json.dumps(incumbent))
     calls = []
 
     def train(bars, path, version, old):
@@ -40,12 +41,12 @@ def test_block_resume_and_keep_single_decision(tmp_path, monkeypatch, passed):
 
     monkeypatch.setattr(adapt.model, "train", train)
     monkeypatch.setattr(adapt.model, "publish", lambda _, m: active.write_text(json.dumps(m)))
-    assert a.observe("one", history(81, 61), [])
-    assert a.observe("one", history(81, 61), [])
+    assert a.observe("one", history(81, 61), {}, incumbent)
+    assert a.observe("one", history(81, 61), {}, incumbent)
     assert a.work() and not a.work()
     a = adapt.Adapter(root, delivery)
     assert not a.work()
-    assert a.observe("two", history(82, 61), [])
+    assert a.observe("two", history(82, 61), {}, incumbent)
     assert a.work() and not a.work()
     assert calls == [81, 82]
     assert json.loads(active.read_text())["model_version"] == ("candidate" if passed else "incumbent")
@@ -64,3 +65,22 @@ def test_performance_alert_requires_matured_sample():
     bars = history(90, 100)
     assert not adapt.drift_stats(bars, [1.0] * 11, manifest("old"))["alerts"]
     assert adapt.drift_stats(bars, [1.0] * 12, manifest("old"))["alerts"] == ["performance"]
+
+
+def test_performance_uses_only_latest_losses_for_the_serving_artifact(tmp_path):
+    adapter = adapt.Adapter(tmp_path / "models", Delivery(tmp_path, "test", "replay"))
+    bars = history(90, 100)
+    outcomes = {}
+    for index in reversed(range(26)):
+        key = f"event-{index}"
+        outcomes[key] = dict(event_id=key, target_date=bars[index]["date"],
+                             model_sha256="current" if index % 2 == 0 else "old",
+                             brier=0.0 if index > 0 and index % 2 == 0 else 1.0)
+    assert adapter.observe("old-check", bars, outcomes, manifest("old"))
+    assert not adapter.observe("current-check", bars, outcomes, manifest("current"))
+    logs = [json.loads(line) for line in (tmp_path / "agent_events.jsonl").read_text().splitlines()]
+    old, current = [row["details"] for row in logs if row["action"] == "DRIFT_CHECK"]
+    assert old["matured_losses"] == current["matured_losses"] == 13
+    assert old["recent_brier"] == 1.0
+    assert current["recent_brier"] == 0.0
+    assert current["model_sha256"] == "current"

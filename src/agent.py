@@ -3,7 +3,7 @@ import hashlib
 import json
 import math
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 import shutil
 import tempfile
@@ -129,10 +129,25 @@ class Agent:
             a,b = p["as_of"],p["target_date"]
             if p["status"]=="PREDICTED" and a in by_day and b in by_day:
                 truth = int(by_day[b]>by_day[a])
-                settled[b] = dict(event_id=p["event_id"],truth=truth,
-                                  brier=(p["probability_up"]-truth)**2)
+                settled[p["event_id"]] = dict(event_id=p["event_id"], target_date=b, truth=truth,
+                                              model_sha256=p.get("model_sha256"),
+                                              brier=(p["probability_up"]-truth)**2)
         save(self.root / "outcomes.json",settled)
-        return [v["brier"] for k,v in sorted(settled.items())]
+        return settled
+
+    def _settle_released(self, event_id, bars, *, final=False):
+        outcomes = self._settle(bars)
+        if final:
+            event_id = next((value["event_id"] for value in outcomes.values()
+                             if value["target_date"] == bars[-1]["date"]), event_id)
+        elif event_id not in outcomes:
+            return
+        if event_id:
+            self.saved["drift"] = self.adapter.observe(
+                event_id, bars, outcomes, load(self.active),
+                settlement="FINISHED" if final else "RECOVERED_RECEIPT")
+        else:
+            self.adapter.refresh_history(bars)
 
     def _decide(self,s,reply,ref):
         start = time.monotonic()
@@ -159,8 +174,8 @@ class Agent:
         else:
             trace(eid,"VALIDATE","VALID",version,{"rows":len(bars),"snapshot":ref})
             visible=self._history(bars)
-            losses=self._settle(visible)
-            drift=self.adapter.observe(eid,visible,losses)
+            outcomes=self._settle(visible)
+            drift=self.adapter.observe(eid,visible,outcomes,m)
             try:
                 if not m:
                     raise FileNotFoundError()
@@ -184,7 +199,16 @@ class Agent:
         self.saved.update(action=action,event=eid,drift=bool(drift))
 
     def tick(self):
-        if self.mode=="offline" or self.saved.get("phase")=="FINISHED" or time.time()<getattr(self,"resume_get",0):
+        if self.mode=="offline":
+            return
+        if self.saved.get("phase")=="FINISHED":
+            self._ensure_finished_cutoff()
+            if self._recover():
+                save(self.root / "listener.json",self.saved)
+            return
+        if time.time()<getattr(self,"resume_get",0):
+            if self._recover():
+                save(self.root / "listener.json",self.saved)
             return
         s=self._get("/v1/session")
         if (s.get("session_id"),s.get("symbol"),s.get("mode"))!=(self.session,"NVDA","REPLAY"):
@@ -196,25 +220,34 @@ class Agent:
             interval=float(s["poll_seconds"])
             if math.isfinite(interval) and interval>0:
                 self.interval=interval
-        if s.get("evidence_deadline_utc"):
-            self.saved["cutoff"]=s["evidence_deadline_utc"]
+        cutoff = s.get("evidence_deadline_utc")
+        if cutoff and cutoff != self.saved.get("cutoff"):
+            self.saved["cutoff"]=cutoff
+            save(self.root / "listener.json",self.saved)
+        current = None
         if phase=="OPEN":
             eid=s["event_id"]
             if not eid or date.fromisoformat(s["next_session"])<=date.fromisoformat(s["as_of"]):
                 raise ValueError("Invalid event identity or target date")
-            if not self.delivery.prediction(eid) and datetime.fromisoformat(s["deadline_utc"]).timestamp()>time.time():
-                packet=self._snapshot(s)
-                if packet is None:
-                    return
-                self._decide(s,*packet)
-            self._submit(eid)
-        elif phase=="CLOSED":
-            self.delivery.flush_predictions(s.get("event_id"),recover=True)
+            if datetime.fromisoformat(s["deadline_utc"]).timestamp()>time.time():
+                current = eid
+                if not self.delivery.prediction(eid):
+                    packet=self._snapshot(s)
+                    if packet is None:
+                        if self._recover(exclude_event=current):
+                            save(self.root / "listener.json",self.saved)
+                        return
+                    self._decide(s,*packet)
+                if self.delivery.flush_predictions(eid, deadline_utc=self.saved.get("cutoff")):
+                    self.saved["action"]="SUBMIT"
+                    self.saved.setdefault("handled_receipts", []).append(eid)
         elif phase=="FINISHED":
+            self._ensure_finished_cutoff()
             packet=self._snapshot(s)
             if packet is None:
+                if self._recover():
+                    save(self.root / "listener.json",self.saved)
                 return
-            self.delivery.flush_predictions(recover=True)
             bars=packet[0].get("bars")
             try:
                 validate(bars)
@@ -224,21 +257,44 @@ class Agent:
                 self.delivery.trace(None,"VALIDATE","INVALID",None,{"reason":str(exc),"snapshot":packet[1]})
             else:
                 visible = self._history(bars)
-                self._settle(visible)
-                self.adapter.refresh_history(visible)
+                self._settle_released(self.saved.get("event"), visible, final=True)
         self.saved["phase"]=phase
-        save(self.root / "listener.json",self.saved)
+        if phase=="FINISHED":
+            save(self.root / "listener.json",self.saved)
+        if self._recover(exclude_event=current) or phase!="FINISHED":
+            save(self.root / "listener.json",self.saved)
 
-    def _submit(self,eid):
-        if self.delivery.flush_predictions(eid):
-            p=self.delivery.prediction(eid)
-            self.delivery.trace(eid,"SUBMIT","ACCEPTED",p["model_version"],{"receipt_id":self.delivery.last_receipt_id()})
-            self.saved["action"]="SUBMIT"
+    def _ensure_finished_cutoff(self):
+        if not self.saved.get("cutoff"):
+            self.saved["cutoff"] = datetime.fromtimestamp(time.time() + 600, timezone.utc).isoformat()
+            save(self.root / "listener.json",self.saved)
+
+    def _recover(self, *, exclude_event=None):
+        self.delivery.flush_predictions(recover=True, deadline_utc=self.saved.get("cutoff"),
+                                        exclude_event_id=exclude_event)
+        # A restart can occur after a receipt is committed and before outcomes are refreshed.
+        handled = self.saved.setdefault("handled_receipts", [])
+        handled_ids = set(handled)
+        unhandled = [eid for eid in self.delivery.accepted_event_ids() if eid not in handled_ids]
+        if not unhandled:
+            return False
+        visible = load(self.root / "visible.json")
+        if not visible:
+            return False
+        for eid in unhandled:
+            self._settle_released(eid, visible)
+            handled.append(eid)
+        return True
 
     def work(self):
         if self.mode=="replay":
-            self.adapter.work()
+            self._adapt()
             self.delivery.flush_evidence(self.saved.get("cutoff"))
+
+    def _adapt(self):
+        cutoff = self.saved.get("cutoff")
+        if cutoff is None or time.time() < datetime.fromisoformat(cutoff).timestamp():
+            self.adapter.work()
 
     def _loop(self,fn,interval):
         while not self.halt.is_set():
@@ -254,7 +310,7 @@ class Agent:
     def start(self):
         if self.mode=="replay":
             for fn,delay in [(self.tick,lambda:self.interval),
-                             (self.adapter.work,lambda:1),
+                             (self._adapt,lambda:1),
                              (lambda:self.delivery.flush_evidence(self.saved.get("cutoff")),lambda:1)]:
                 t=threading.Thread(target=self._loop,args=(fn,delay),daemon=True)
                 t.start()

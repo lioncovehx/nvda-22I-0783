@@ -1,0 +1,130 @@
+{
+  "source": "Synthetic local replay with real MLflow training",
+  "test": "tests/test_adaptation_replay.py::test_real_retraining_and_next_accepted_prediction",
+  "cases": [
+    {
+      "disposition": "PROMOTE",
+      "trigger_event": "evt-1",
+      "trigger_evidence": "6850aa325b682e6b9ffad0a92d445395e0704b6e728e0a4089bd9bf83b64e1bf",
+      "blocked_reason": "Need 40 training examples and 12 unseen validation labels",
+      "run_id": "5813e78e88154e1aa73d43716ec124af",
+      "data_sha256": "4ccd2e5b477c7b4606e3119a4c37535153df82dfa0ec76d666f1fb844dbab0b9",
+      "selection_cutoff": "2020-04-21",
+      "gate": {
+        "baseline_tolerance": 0.01,
+        "criterion": "Brier <= causal baseline + tolerance and strictly below incumbent if present",
+        "first_origin": "2020-04-09",
+        "last_target": "2020-04-21",
+        "metrics": {
+          "accuracy": 0.9166666666666666,
+          "balanced_accuracy": 0.9166666666666667,
+          "baseline_brier": 0.25,
+          "brier": 0.11297539453763468,
+          "coverage": 1.0,
+          "fit_seconds": 0.002267414000016288,
+          "incumbent_brier": 0.12070204698506554,
+          "train_examples": 93,
+          "validation_examples": 12
+        },
+        "passed": true
+      },
+      "candidate_sha256": "dd85fccde11826f247b1bb3aa371a84136696b74d2f8389ede69434d951d36ae",
+      "previous_sha256": "aa4ff299aeb5677a1a6a2c4a4dbe0fcb2ac27dfc759917b15afce52bad75613f",
+      "serving_sha256": "dd85fccde11826f247b1bb3aa371a84136696b74d2f8389ede69434d951d36ae",
+      "next_accepted_attempt": {
+        "attempt_no": 1,
+        "error": null,
+        "event_id": "evt-13",
+        "http_status": 201,
+        "payload": {
+          "as_of": "2020-04-22",
+          "data_sha256": "457a1e3ad1c9b3b9f66f29ec33829176e6d91e7920e27d72f823970405f8a97f",
+          "direction": "UP",
+          "drift_detected": true,
+          "event_id": "evt-13",
+          "model_sha256": "dd85fccde11826f247b1bb3aa371a84136696b74d2f8389ede69434d951d36ae",
+          "model_version": "nvda-dd85fccde11826f2",
+          "probability_up": 0.8181675654957755,
+          "reason_code": "OK",
+          "roll_no": "demo",
+          "schema_version": "1.0",
+          "session_id": "mock-session",
+          "status": "PREDICTED",
+          "symbol": "NVDA",
+          "target_date": "2020-04-23",
+          "trained_through": "2020-04-08"
+        },
+        "receipt": {
+          "accepted_at": "2026-12-05T06:27:35.765804+00:00",
+          "receipt_id": "mock-evt-13",
+          "status": "ACCEPTED"
+        },
+        "roll_no": "demo",
+        "session_id": "mock-session",
+        "timestamp_utc": "2026-12-05T06:27:35.766262+00:00"
+      }
+    },
+    {
+      "disposition": "REJECT",
+      "trigger_event": "evt-1",
+      "trigger_evidence": "6850aa325b682e6b9ffad0a92d445395e0704b6e728e0a4089bd9bf83b64e1bf",
+      "blocked_reason": "Need 40 training examples and 12 unseen validation labels",
+      "run_id": "33e65aa9e8c0416da7680969ee7beb4f",
+      "data_sha256": "f68498d866790aaacaf1801f642143651f19ec6949ccb293b611cc275bb06ce9",
+      "selection_cutoff": "2020-04-21",
+      "gate": {
+        "baseline_tolerance": 0.01,
+        "criterion": "Brier <= causal baseline + tolerance and strictly below incumbent if present",
+        "first_origin": "2020-04-09",
+        "last_target": "2020-04-21",
+        "metrics": {
+          "accuracy": 0.08333333333333333,
+          "balanced_accuracy": 0.5,
+          "baseline_brier": 0.21724537037037037,
+          "brier": 0.5905245205945804,
+          "coverage": 1.0,
+          "fit_seconds": 0.0017535489996589604,
+          "incumbent_brier": 0.5682488511771868,
+          "train_examples": 93,
+          "validation_examples": 12
+        },
+        "passed": false
+      },
+      "candidate_sha256": "dd85fccde11826f247b1bb3aa371a84136696b74d2f8389ede69434d951d36ae",
+      "previous_sha256": "aa4ff299aeb5677a1a6a2c4a4dbe0fcb2ac27dfc759917b15afce52bad75613f",
+      "serving_sha256": "aa4ff299aeb5677a1a6a2c4a4dbe0fcb2ac27dfc759917b15afce52bad75613f",
+      "next_accepted_attempt": {
+        "attempt_no": 1,
+        "error": null,
+        "event_id": "evt-13",
+        "http_status": 201,
+        "payload": {
+          "as_of": "2020-04-22",
+          "data_sha256": "93c02b1b4330bc62e7b22ed443d7124869303c76012d3e4adaa921b27fa331c6",
+          "direction": "DOWN",
+          "drift_detected": true,
+          "event_id": "evt-13",
+          "model_sha256": "aa4ff299aeb5677a1a6a2c4a4dbe0fcb2ac27dfc759917b15afce52bad75613f",
+          "model_version": "nvda-aa4ff299aeb5677a",
+          "probability_up": 0.3115596927662624,
+          "reason_code": "OK",
+          "roll_no": "demo",
+          "schema_version": "1.0",
+          "session_id": "mock-session",
+          "status": "PREDICTED",
+          "symbol": "NVDA",
+          "target_date": "2020-04-23",
+          "trained_through": "2020-03-21"
+        },
+        "receipt": {
+          "accepted_at": "2026-12-05T06:27:40.792951+00:00",
+          "receipt_id": "mock-evt-13",
+          "status": "ACCEPTED"
+        },
+        "roll_no": "demo",
+        "session_id": "mock-session",
+        "timestamp_utc": "2026-12-05T06:27:40.793346+00:00"
+      }
+    }
+  ]
+}

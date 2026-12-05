@@ -66,27 +66,41 @@ class Adapter:
     def _id(event, stage):
         return hashlib.sha256((event + ":" + stage).encode()).hexdigest()
 
-    def _trace(self, event, action, outcome, version, details, stage):
-        return self.delivery.trace(event, action, outcome, version, details, self._id(event, stage))
+    def _trace(self, event, action, outcome, version, details, stage, check_id):
+        return self.delivery.trace(event, action, outcome, version, details, self._id(check_id, stage))
 
-    def observe(self, event_id, bars, losses):
+    def observe(self, event_id, bars, outcomes, incumbent, *, settlement=None):
+        model_sha256 = incumbent["model_sha256"] if incumbent else None
+        ordered = sorted(outcomes.values(), key=lambda value: (value["target_date"], value["event_id"]))
+        matured = [value for value in ordered if model_sha256 and value["model_sha256"] == model_sha256]
+        losses = [value["brier"] for value in matured]
+        version = snapshot_hash(bars)
+        check_id = event_id
+        if settlement:
+            signature = json.dumps([settlement, version, model_sha256, len(losses), matured[-12:]], sort_keys=True)
+            check_id = "settlement:" + self._id(event_id, signature)
         with closing(self._db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            existing = db.execute("SELECT details FROM checks WHERE event=?", (event_id,)).fetchone()
+            existing = db.execute("SELECT details FROM checks WHERE event=?", (check_id,)).fetchone()
             if existing:
                 return bool(json.loads(existing[0])["alerts"])
-            incumbent = self._active()
             stats = drift_stats(bars, losses, incumbent)
             previous = db.execute("SELECT details FROM checks ORDER BY rowid DESC LIMIT 1").fetchone()
-            previous_alerts = json.loads(previous[0])["alerts"] if previous else []
-            stats["new_alerts"] = sorted(set(stats["alerts"]) - set(previous_alerts))
-            version = snapshot_hash(bars)
-            stats.update(data_version=version, label_cutoff=bars[-1]["date"])
+            previous_details = json.loads(previous[0]) if previous else {}
+            previous_alerts = set(previous_details.get("alerts", []))
+            if previous_details.get("model_sha256") != model_sha256:
+                previous_alerts.discard("performance")
+            new_alerts = set(stats["alerts"]) - previous_alerts
+            if settlement:
+                new_alerts.intersection_update({"performance"})
+                stats.update(settlement=settlement, triggering_event_id=event_id)
+            stats.update(new_alerts=sorted(new_alerts), data_version=version,
+                         label_cutoff=bars[-1]["date"], model_sha256=model_sha256)
             db.execute("INSERT OR REPLACE INTO history VALUES(1,?,?)", (version, json.dumps(bars)))
             db.execute("INSERT INTO checks(event,details,version) VALUES(?,?,?)",
-                       (event_id, json.dumps(stats), incumbent["model_version"] if incumbent else None))
+                       (check_id, json.dumps(stats), incumbent["model_version"] if incumbent else None))
             if stats["new_alerts"]:
-                db.execute("INSERT INTO jobs(event) VALUES(?)", (event_id,))
+                db.execute("INSERT INTO jobs(event) VALUES(?)", (check_id,))
         self._send_checks()
         return bool(stats["alerts"])
 
@@ -99,16 +113,17 @@ class Adapter:
     def _send_checks(self):
         with closing(self._db()) as db, db:
             for row in db.execute("SELECT * FROM checks WHERE sent=0 ORDER BY rowid").fetchall():
-                event, version = row["event"], row["version"]
+                check_id, version = row["event"], row["version"]
                 details = json.loads(row["details"])
+                event = details.get("triggering_event_id", check_id)
                 trigger = self._trace(event, "DRIFT_CHECK", "DETECTED" if details["alerts"] else "CLEAR",
-                                      version, details, "drift")
+                                      version, details, "drift", check_id)
                 if details["new_alerts"]:
                     self._trace(event, "RETRAIN_REQUESTED", "QUEUED", version,
                                 dict(trigger_evidence_id=trigger, new_alerts=details["new_alerts"],
                                      data_version=details["data_version"], label_cutoff=details["label_cutoff"]),
-                                "request")
-                db.execute("UPDATE checks SET sent=1 WHERE event=?", (event,))
+                                "request", check_id)
+                db.execute("UPDATE checks SET sent=1 WHERE event=?", (check_id,))
 
     def work(self):
         """Advance one job. The OS releases the worker lock on termination."""
@@ -119,13 +134,16 @@ class Adapter:
                 return False
             self._send_checks()
             with closing(self._db()) as db, db:
-                job = db.execute("""SELECT jobs.*, history.version, history.bars FROM jobs, history
+                job = db.execute("""SELECT jobs.*, history.version, history.bars, checks.details
+                    FROM jobs JOIN checks USING (event) CROSS JOIN history
                     WHERE state='trained' OR (state IN ('pending','blocked') AND
                         (attempted IS NULL OR attempted != history.version))
                     ORDER BY (state='trained') DESC, jobs.rowid LIMIT 1""").fetchone()
             if not job:
                 return False
-            event = job["event"]
+            check_id = job["event"]
+            observed = json.loads(job["details"])
+            event = observed.get("triggering_event_id", check_id)
             if job["state"] == "trained":
                 candidate, old = json.loads(job["trial"]), json.loads(job["old"])
             else:
@@ -133,30 +151,32 @@ class Adapter:
                 old = self._active()
                 old_version = old["model_version"] if old else None
                 version = job["version"]
-                context = dict(trigger_evidence_id=self._id(event, "drift"),
+                context = dict(trigger_evidence_id=self._id(check_id, "drift"),
                                data_version=version, label_cutoff=bars[-1]["date"])
-                self._trace(event, "TRAIN", "STARTED", old_version, context, "start" + version)
+                self._trace(event, "TRAIN", "STARTED", old_version, context, "start" + version, check_id)
                 try:
                     candidate, _ = model.train(bars, self.root, version, old)
                 except Exception as exc:
                     blocked = isinstance(exc, model.InsufficientData)
                     state = "blocked" if blocked else "failed"
                     self._trace(event, "TRAIN", state.upper(), old_version,
-                                dict(context, reason=str(exc)[:500]), state + version)
+                                dict(context, reason=str(exc)[:500]), state + version, check_id)
                     with closing(self._db()) as db, db:
-                        db.execute("UPDATE jobs SET state=?, attempted=? WHERE event=?", (state, version, event))
+                        db.execute("UPDATE jobs SET state=?, attempted=? WHERE event=?", (state, version, check_id))
                     return True
                 with closing(self._db()) as db, db:
                     db.execute("UPDATE jobs SET state='trained',trial=?,old=?,attempted=? WHERE event=?",
-                               (json.dumps(candidate), json.dumps(old), version, event))
+                               (json.dumps(candidate), json.dumps(old), version, check_id))
             gate = candidate["gate"]
             new = candidate["model_version"]
-            details = dict(trigger_evidence_id=self._id(event, "drift"), data_version=candidate["data_version"],
+            details = dict(trigger_evidence_id=self._id(check_id, "drift"), data_version=candidate["data_version"],
                            label_cutoff=candidate["trained_through"], model_path=candidate["model_path"],
                            mlflow_run_id=candidate["mlflow_run_id"])
-            self._trace(event, "TRAIN", "COMPLETED", new, details, "trained")
+            if "model_sha256" in observed:
+                details.update(data_sha256=candidate["data_sha256"], selection_cutoff=gate["last_target"])
+            self._trace(event, "TRAIN", "COMPLETED", new, details, "trained", check_id)
             self._trace(event, "QUALITY_CHECK", "PASS" if gate["passed"] else "FAIL", new,
-                        dict(details, gate=gate), "gate")
+                        dict(details, gate=gate), "gate", check_id)
             if gate["passed"]:
                 model.publish(self.root, candidate)
             serving = self._active()
@@ -166,7 +186,7 @@ class Adapter:
                              old_model_sha256=old["model_sha256"] if old else None,
                              candidate_sha256=candidate["model_sha256"],
                              serving_version=serving["model_version"] if serving else None,
-                             serving_sha256=serving["model_sha256"] if serving else None), "result")
+                             serving_sha256=serving["model_sha256"] if serving else None), "result", check_id)
             with closing(self._db()) as db, db:
-                db.execute("UPDATE jobs SET state=? WHERE event=?", (outcome, event))
+                db.execute("UPDATE jobs SET state=? WHERE event=?", (outcome, check_id))
             return True

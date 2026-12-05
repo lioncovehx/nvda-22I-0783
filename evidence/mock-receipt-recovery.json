@@ -1,0 +1,128 @@
+{
+  "source": "Synthetic replay with a lost acceptance response",
+  "test": "tests/test_replay.py",
+  "attempts": [
+    {
+      "attempt_no": 1,
+      "error": "Timeout",
+      "event_id": "evt-1",
+      "http_status": null,
+      "payload": {
+        "as_of": "2018-02-08",
+        "data_sha256": "7a556db22d8b6c771fdbf48422d386cc75854cb78f6db20ff6bd33980b6817ee",
+        "direction": "UP",
+        "drift_detected": false,
+        "event_id": "evt-1",
+        "model_sha256": "f8f5f1d16e790f2b684351443506b838f62fa0c5d3169a9e574b962bfc0c3022",
+        "model_version": "nvda-f8f5f1d16e790f2b",
+        "probability_up": 0.6134736543246014,
+        "reason_code": "OK",
+        "roll_no": "demo",
+        "schema_version": "1.0",
+        "session_id": "mock-session",
+        "status": "PREDICTED",
+        "symbol": "NVDA",
+        "target_date": "2018-02-09",
+        "trained_through": "2017-11-02"
+      },
+      "receipt": null,
+      "roll_no": "demo",
+      "session_id": "mock-session",
+      "timestamp_utc": "2026-12-05T06:28:07.008401+00:00"
+    },
+    {
+      "attempt_no": 1,
+      "error": null,
+      "event_id": "evt-2",
+      "http_status": 201,
+      "payload": {
+        "as_of": "2018-02-09",
+        "data_sha256": "1765e349fa90b1798fc06e4db000aeb507deadfb3b3b6797972c2091e30c8449",
+        "direction": null,
+        "drift_detected": false,
+        "event_id": "evt-2",
+        "model_sha256": "f8f5f1d16e790f2b684351443506b838f62fa0c5d3169a9e574b962bfc0c3022",
+        "model_version": "nvda-f8f5f1d16e790f2b",
+        "probability_up": null,
+        "reason_code": "INVALID_DATA",
+        "roll_no": "demo",
+        "schema_version": "1.0",
+        "session_id": "mock-session",
+        "status": "ABSTAINED",
+        "symbol": "NVDA",
+        "target_date": "2018-02-12",
+        "trained_through": "2017-11-02"
+      },
+      "receipt": {
+        "accepted_at": "2026-12-05T06:28:07.111835+00:00",
+        "receipt_id": "mock-evt-2",
+        "status": "ACCEPTED"
+      },
+      "roll_no": "demo",
+      "session_id": "mock-session",
+      "timestamp_utc": "2026-12-05T06:28:07.112144+00:00"
+    },
+    {
+      "attempt_no": 2,
+      "error": null,
+      "event_id": "evt-1",
+      "http_status": 200,
+      "payload": {
+        "as_of": "2018-02-08",
+        "data_sha256": "7a556db22d8b6c771fdbf48422d386cc75854cb78f6db20ff6bd33980b6817ee",
+        "direction": "UP",
+        "drift_detected": false,
+        "event_id": "evt-1",
+        "model_sha256": "f8f5f1d16e790f2b684351443506b838f62fa0c5d3169a9e574b962bfc0c3022",
+        "model_version": "nvda-f8f5f1d16e790f2b",
+        "probability_up": 0.6134736543246014,
+        "reason_code": "OK",
+        "roll_no": "demo",
+        "schema_version": "1.0",
+        "session_id": "mock-session",
+        "status": "PREDICTED",
+        "symbol": "NVDA",
+        "target_date": "2018-02-09",
+        "trained_through": "2017-11-02"
+      },
+      "receipt": {
+        "accepted_at": "2026-12-05T06:28:07.008090+00:00",
+        "receipt_id": "mock-evt-1",
+        "status": "ACCEPTED"
+      },
+      "roll_no": "demo",
+      "session_id": "mock-session",
+      "timestamp_utc": "2026-12-05T06:28:07.137372+00:00"
+    }
+  ],
+  "submissions": [
+    {
+      "action": "SUBMIT",
+      "details": {
+        "receipt_id": "mock-evt-2"
+      },
+      "event_id": "evt-2",
+      "evidence_id": "6f279d688e90627c6bb13a53219d5cea5bd8817441b90ed67e892793f5c3aac3",
+      "model_version": "nvda-f8f5f1d16e790f2b",
+      "outcome": "ACCEPTED",
+      "roll_no": "demo",
+      "schema_version": "1.0",
+      "session_id": "mock-session",
+      "timestamp_utc": "2026-12-05T06:28:07.116692+00:00"
+    },
+    {
+      "action": "SUBMIT",
+      "details": {
+        "receipt_id": "mock-evt-1"
+      },
+      "event_id": "evt-1",
+      "evidence_id": "204f641e65f21a1d143b6e1677aaefd8f6b64351e0a0975cde2af278c95382cb",
+      "model_version": "nvda-f8f5f1d16e790f2b",
+      "outcome": "ACCEPTED",
+      "roll_no": "demo",
+      "schema_version": "1.0",
+      "session_id": "mock-session",
+      "timestamp_utc": "2026-12-05T06:28:07.141251+00:00"
+    }
+  ]
+}

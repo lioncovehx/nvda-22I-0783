@@ -1,6 +1,8 @@
 import asyncio
+from datetime import datetime
 import json
 from pathlib import Path
+import time
 from urllib.parse import urlsplit
 
 import httpx
@@ -13,7 +15,7 @@ from src.api import create_app
 
 
 @pytest.fixture
-def market(tmp_path, monkeypatch):
+def market(tmp_path, monkeypatch, request):
     dataset = Path("data/nvda.csv")
     if not dataset.exists():
         dataset = Path("/data/nvda.csv")
@@ -21,7 +23,7 @@ def market(tmp_path, monkeypatch):
                             MARKET_API_TOKEN="mock-token", MARKET_API_URL="http://mock-market",
                             DATA_MODE="replay", DATASET_PATH=str(dataset), EVIDENCE_PATH=str(tmp_path)).items():
         monkeypatch.setenv(name, value)
-    mock = create_mock()
+    mock = create_mock(scenario=getattr(request, "param", None))
     transport = httpx.ASGITransport(app=mock)
     async def request(method, url, headers, body=None):
         async with httpx.AsyncClient(transport=transport, base_url="http://mock-market") as client:
@@ -89,6 +91,87 @@ def test_replay_lifecycle_with_local_market(tmp_path, market):
     attempts = [json.loads(line) for line in (tmp_path / "predictions.jsonl").read_text().splitlines()]
     assert [item["receipt"]["receipt_id"] for item in attempts] == ["mock-evt-1", "mock-evt-2", "mock-evt-3"]
     assert (tmp_path / "agent_receipts.jsonl").is_file()
+
+
+@pytest.mark.parametrize("retry_after_finished", [False, True])
+def test_replay_recovers_lost_receipt_across_event_rollover(
+    tmp_path, market, monkeypatch, retry_after_finished,
+):
+    state, advance = market
+    clock = [time.time()]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    send = requests.Session.send
+    received = []
+    session_polls = []
+
+    def lose_first_receipt(client, request, **kwargs):
+        response = send(client, request, **kwargs)
+        if request.path_url == "/v1/session":
+            session_polls.append(state.index)
+        if request.path_url == "/v1/predictions":
+            received.append((json.loads(request.body)["event_id"], request.body, response.status_code))
+            if len(received) == 1:
+                assert response.status_code == 201
+                raise requests.Timeout("receipt lost")
+        return response
+
+    monkeypatch.setattr(requests.Session, "send", lose_first_receipt)
+    first_release = advance()
+    agent = Agent.from_env()
+    agent.tick()
+    assert set(state.predictions) == {"evt-1"}
+    assert agent.delivery.last_receipt_id() is None
+
+    advance()  # Skip the CLOSED poll for event 1.
+    advance()
+    if not retry_after_finished:
+        clock[0] += 2
+    agent = Agent.from_env()
+    agent.tick()
+    assert received[1][::2] == ("evt-2", 201)
+    if retry_after_finished:
+        assert len(received) == 2
+    else:
+        assert received[2] == ("evt-1", received[0][1], 200)
+
+    advance()
+    advance()
+    if retry_after_finished:
+        state.evidence_cutoff = None
+    agent.tick()
+    assert agent.status()["state"] == "FINISHED"
+    cutoff = agent.saved["cutoff"]
+    if retry_after_finished:
+        assert len(received) == 2
+        assert datetime.fromisoformat(cutoff).timestamp() == pytest.approx(clock[0] + 600)
+        clock[0] = datetime.fromisoformat(first_release["deadline_utc"]).timestamp() + 1
+    polls = session_polls[:]
+    agent = Agent.from_env()
+    if retry_after_finished:
+        def interrupt_settlement(*args, **kwargs):
+            raise RuntimeError("interrupted after saving receipt")
+
+        monkeypatch.setattr(agent, "_settle_released", interrupt_settlement)
+        with pytest.raises(RuntimeError, match="after saving receipt"):
+            agent.tick()
+        agent = Agent.from_env()
+    agent.tick()
+    agent.tick()
+    agent.work()
+
+    assert agent.saved["cutoff"] == cutoff
+    assert received[2] == ("evt-1", received[0][1], 200)
+    assert len(received) == 3
+    assert session_polls == polls
+    assert set(state.predictions) == {"evt-1", "evt-2"}
+    submit = [body for body, _ in state.evidence.values() if body["action"] == "SUBMIT"]
+    assert [(body["event_id"], body["details"]["receipt_id"]) for body in submit] == [
+        ("evt-2", "mock-evt-2"), ("evt-1", "mock-evt-1")
+    ]
+    attempts = [json.loads(line) for line in (tmp_path / "predictions.jsonl").read_text().splitlines()]
+    assert [a["receipt"]["receipt_id"] for a in attempts if a["receipt"]] == ["mock-evt-2", "mock-evt-1"]
+    settled = json.loads((agent.root / "outcomes.json").read_text())
+    assert {o["event_id"]: o["truth"] for o in settled.values()} == {"evt-1": 0}
 
 
 def test_replay_app_startup_polls_automatically(market):
