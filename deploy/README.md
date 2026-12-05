@@ -1,6 +1,6 @@
 # AWS deployment
 
-Deploy the published app image to one Ubuntu EC2 host. The CloudFormation stack creates a Mumbai t3.medium, encrypted 20 GiB gp3 root disk, Elastic IP, HTTPS security group, and narrowly scoped GitHub deployment role. Existing VPC, internet-routed subnet and GitHub OIDC provider are required. The deployment preserves `/opt/nvda/.env`, its `runtime/` bind mount, and the Compose volumes.
+Deploy the published app image to one Ubuntu EC2 host. The CloudFormation stack creates a Sydney t3.medium, encrypted 20 GiB gp3 root disk, Elastic IP, HTTPS security group, and narrowly scoped GitHub deployment role. Existing VPC, internet-routed subnet and GitHub OIDC provider are required. The deployment preserves `/opt/nvda/.env`, its `runtime/` bind mount, and the Compose volumes.
 
 ## Provision from your AWS CLI
 
@@ -8,9 +8,9 @@ Run from the repository root with the default AWS profile. Verify the account, p
 
 ```bash
 aws sts get-caller-identity
-aws ec2 describe-vpcs --region ap-south-1 --filters Name=isDefault,Values=true \
+aws ec2 describe-vpcs --region ap-southeast-2 --filters Name=isDefault,Values=true \
   --query 'Vpcs[].VpcId' --output text
-aws ec2 describe-subnets --region ap-south-1 --filters "Name=vpc-id,Values=REPLACE_VPC_ID" \
+aws ec2 describe-subnets --region ap-southeast-2 --filters "Name=vpc-id,Values=REPLACE_VPC_ID" \
   --query 'Subnets[].[SubnetId,AvailabilityZone,MapPublicIpOnLaunch]' --output table
 aws iam list-open-id-connect-providers
 ```
@@ -23,10 +23,10 @@ aws iam create-open-id-connect-provider \
 ```
 
 ```bash
-aws cloudformation deploy --region ap-south-1 --stack-name nvda-open-lab \
+aws cloudformation deploy --region ap-southeast-2 --stack-name nvda-open-lab \
   --template-file deploy/ec2.yaml --capabilities CAPABILITY_IAM \
   --parameter-overrides VpcId=REPLACE_VPC_ID PublicSubnetId=REPLACE_SUBNET_ID
-aws cloudformation describe-stacks --region ap-south-1 --stack-name nvda-open-lab \
+aws cloudformation describe-stacks --region ap-southeast-2 --stack-name nvda-open-lab \
   --query 'Stacks[0].Outputs' --output table
 ```
 
@@ -37,9 +37,9 @@ Point the hostname’s DNS A record to `PublicIPv4`. Supply the approved instruc
 Use the stack's `InstanceId` below. The host only accepts inbound HTTP and HTTPS. Session Manager provides administrative access. Wait until the instance is managed and cloud-init has finished.
 
 ```bash
-aws ssm describe-instance-information --region ap-south-1 \
+aws ssm describe-instance-information --region ap-southeast-2 \
   --filters Key=InstanceIds,Values=REPLACE_INSTANCE_ID
-aws ssm start-session --region ap-south-1 --target REPLACE_INSTANCE_ID
+aws ssm start-session --region ap-southeast-2 --target REPLACE_INSTANCE_ID
 ```
 
 Transfer the deployment configuration from your local checkout. Run the following locally, outside the Session Manager shell. The bundle contains only committed deployment configuration, with no keys or runtime state.
@@ -48,7 +48,7 @@ Transfer the deployment configuration from your local checkout. Run the followin
 bundle=$(git archive --format=tar.gz HEAD .env.example compose.yaml monitoring deploy | base64 -w0)
 parameters=$(jq -nc --arg bundle "$bundle" \
   '{commands:["install -d -m 0755 /opt/nvda", ("printf %s " + $bundle + " | base64 -d | tar -xz -C /opt/nvda")]}')
-aws ssm send-command --region ap-south-1 --instance-ids REPLACE_INSTANCE_ID \
+aws ssm send-command --region ap-southeast-2 --instance-ids REPLACE_INSTANCE_ID \
   --document-name AWS-RunShellScript --parameters "$parameters" \
   --query Command.CommandId --output text
 ```
@@ -84,9 +84,9 @@ Confirm the setup page loads at `https://guess.theworkpc.com/setup` without a ce
 Install the reviewed SSM document, then set the repository deployment variables from your authenticated workstation. The workflow ships the app image only. When deployment files or monitoring configuration change, apply the config bundle separately.
 
 ```bash
-aws ssm create-document --region ap-south-1 --name NVDA-DeployApp \
+aws ssm create-document --region ap-southeast-2 --name NVDA-DeployApp \
   --document-type Command --document-format YAML --content file://deploy/ssm-deploy-app.yaml
-gh variable set AWS_REGION --body ap-south-1
+gh variable set AWS_REGION --body ap-southeast-2
 gh variable set AWS_DEPLOY_ROLE_ARN --body REPLACE_DEPLOY_ROLE_ARN
 gh variable set AWS_INSTANCE_ID --body REPLACE_INSTANCE_ID
 gh variable set AWS_DEPLOY_ENABLED --body true
