@@ -28,13 +28,15 @@ docker compose up -d --force-recreate app
 curl -fsS http://127.0.0.1:8000/agent/status
 ```
 
+The app runs one market poller and separate background workers for training and delivery. Missing or malformed bars can prevent a prediction, and distribution shifts can degrade probability quality. This research service estimates direction with uncertainty and provides no guarantee of returns.
+
 The app polls automatically. `WAITING` awaits an OPEN release. `OPEN` validates the event data and submits a prediction or an abstention. When available, the original receipt is recorded in `last_receipt_id`. `CLOSED` and `FINISHED` allow pending receipt and evidence processing. Run a single replay app instance for the session. The optional `make train` command in replay evaluates the visible snapshot. The background worker handles automatic retraining and promotion.
 
 | Local endpoint | Expected response and action |
 | --- | --- |
 | `GET /health` | Liveness. If unavailable, check `docker compose ps` and app logs. |
 | `GET /ready` | 200 with the model version, or 503 if readiness checks fail. Check the dataset, active model and runtime mount if 503 persists. |
-| `GET /agent/status` | Current phase, last action, model version, drift and last receipt. Check here first when investigating replay progress. |
+| `GET /agent/status` | State is `OFFLINE` or `REPLAY` before the first observed phase, then `WAITING`, `OPEN`, `CLOSED` or `FINISHED`. Last action is null initially, then `PREDICT`, `ABSTAIN` or `SUBMIT`. Check the model version, drift flag and last receipt when investigating progress. |
 | `GET /prediction/latest` | Most recent attempted prediction or abstention, or 404 before the first attempt. Check status for receipt confirmation. |
 | `GET /metrics` | Prometheus exposition for validation, drift, submissions, latency and retraining. Check Prometheus and Grafana after generating activity. |
 
@@ -60,6 +62,14 @@ curl -fsS http://127.0.0.1:8002/agent/status
 The third advance exposes an invalid bar. Inspect the abstention and validation metrics before advancing to the corrected snapshot. Mock receipts and selection metrics describe development checks. Live replay and Slack delivery have separate evidence.
 
 Compose mounts `./runtime` for local SQLite outboxes, model artifacts and lineage. Keep the mount and the same roll number, mode and session ID across restarts. Each new candidate run manifest under `sessions/<id>/runs/` points to `data_path` relative to the session directory. Its bytes hash to `data_sha256` even after the visible history changes. The manifest also records the model digest, MLflow run ID and fitting and selection dates. See the [manual model recovery procedure](DECISIONS.md#model-recovery).
+
+### Seven-day deployment
+
+Run the four Compose services on one always-on Linux host with persistent disk. The app polls the instructor's market API and submits predictions and evidence over outbound HTTPS. Alertmanager also needs outbound HTTPS to Slack. Prometheus and Grafana stay on the same host. The Compose ports are bound to loopback. Use SSH port forwarding for operator inspection if the host is remote. Confirm with the instructor which endpoint or access method they expect if they request remote verification.
+
+Keep the private `.env`, the `./runtime` bind mount and the named monitoring volumes on that host. Start from the submitted Git revision with `docker compose up --build -d`. Use offline mode to verify readiness before you receive the instructor's connection settings. Enable Docker at boot. Compose sets `restart: unless-stopped` to restart the services after a reboot. Verify the Compose services and `/ready` after recovery. Live mode requires the instructor's URL, token and session ID. Enable it through configuration when the instructor opens your assigned session. Keep only one listener running for a roll number and session.
+
+GitHub hosts the source revision and Actions runs. GHCR stores the tested image. Neither service runs the unattended Compose stack. Retain the runtime data for evidence collection, including after a container replacement.
 
 ## Student pack v2.0 | Four-hour individual MLOps engineering challenge
 
