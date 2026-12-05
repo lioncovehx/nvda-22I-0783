@@ -1,6 +1,6 @@
 # AWS deployment
 
-Deploy the published app image to one Ubuntu EC2 host. The CloudFormation stack creates a Sydney t3.medium, encrypted 20 GiB gp3 root disk, Elastic IP, HTTPS security group, and narrowly scoped GitHub deployment role. Existing VPC, internet-routed subnet and GitHub OIDC provider are required. The deployment preserves `/opt/nvda/.env`, its `runtime/` bind mount, and the Compose volumes.
+Deploy the published app image to one Ubuntu EC2 host. The CloudFormation stack creates a Sydney t3.small by default, with 2 GiB of swap on the encrypted disk. It also provisions a 20 GiB gp3 root disk, Elastic IP, HTTPS security group, and narrowly scoped GitHub deployment role. Existing VPC, internet-routed subnet and GitHub OIDC provider are required. The deployment preserves `/opt/nvda/.env`, its `runtime/` bind mount, and the Compose volumes.
 
 ## Provision from your AWS CLI
 
@@ -23,12 +23,14 @@ aws iam create-open-id-connect-provider \
 ```
 
 ```bash
-aws cloudformation deploy --region ap-southeast-2 --stack-name nvda-open-lab \
+aws cloudformation deploy --region ap-southeast-2 --stack-name nvda-open-lab-vps \
   --template-file deploy/ec2.yaml --capabilities CAPABILITY_IAM \
-  --parameter-overrides VpcId=REPLACE_VPC_ID PublicSubnetId=REPLACE_SUBNET_ID
-aws cloudformation describe-stacks --region ap-southeast-2 --stack-name nvda-open-lab \
+  --parameter-overrides VpcId=REPLACE_VPC_ID PublicSubnetId=REPLACE_SUBNET_ID InstanceType=t3.small
+aws cloudformation describe-stacks --region ap-southeast-2 --stack-name nvda-open-lab-vps \
   --query 'Stacks[0].Outputs' --output table
 ```
+
+If the account restricts instance types, check Sydney eligibility with `aws ec2 describe-instance-types --region ap-southeast-2 --filters Name=free-tier-eligible,Values=true`. The 2 GiB t3.small is the smaller supported host.
 
 Point the hostname’s DNS A record to `PublicIPv4`. Supply the approved instructor API base URL in the host configuration before enabling browser setup.
 

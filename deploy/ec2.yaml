@@ -5,6 +5,11 @@ Parameters:
     Type: AWS::EC2::VPC::Id
   PublicSubnetId:
     Type: AWS::EC2::Subnet::Id
+  InstanceType:
+    Type: String
+    Default: t3.small
+    AllowedValues: [t3.small, t3.medium]
+    Description: x86 T3 instance type permitted by the AWS account.
   UbuntuAmi:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/canonical/ubuntu/server/noble/stable/current/amd64/hvm/ebs-gp3/ami-id
@@ -36,7 +41,7 @@ Resources:
     Type: AWS::EC2::Instance
     Properties:
       ImageId: !Ref UbuntuAmi
-      InstanceType: t3.medium
+      InstanceType: !Ref InstanceType
       CreditSpecification: { CPUCredits: standard }
       MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1 }
       IamInstanceProfile: !Ref HostProfile
@@ -56,6 +61,11 @@ Resources:
           package_update: true
           packages: [docker.io, docker-compose-v2, git, curl]
           runcmd:
+            - [fallocate, -l, 2G, /swapfile]
+            - [chmod, '0600', /swapfile]
+            - [mkswap, /swapfile]
+            - [swapon, /swapfile]
+            - [sh, -c, 'echo "/swapfile none swap sw 0 0" >> /etc/fstab']
             - systemctl enable --now docker
             - snap refresh amazon-ssm-agent
   PublicAddress:
