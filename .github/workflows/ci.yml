@@ -1,4 +1,4 @@
-name: Test and publish
+name: Test, publish and deploy
 on: [push]
 permissions:
   contents: read
@@ -6,6 +6,8 @@ permissions:
 jobs:
   test-build-publish:
     runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
     steps:
       - uses: actions/checkout@v4
       - name: Build application image
@@ -33,6 +35,7 @@ jobs:
         if: failure()
         run: docker compose --env-file .env.example logs --tail=60 || true
       - name: Publish tested commit image
+        id: publish
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
@@ -41,4 +44,77 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY,,}:sha-${GITHUB_SHA}"
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker tag nvda-app:test "$image"
-          docker push "$image"
+          push_output=$(docker push "$image")
+          printf '%s\n' "$push_output"
+          digest=$(awk '$2 == "digest:" { print $3 }' <<< "$push_output")
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Could not determine the pushed image digest" >&2
+            exit 1
+          fi
+          printf 'image=%s@%s\n' "${image%:*}" "$digest" >> "$GITHUB_OUTPUT"
+          printf 'Published image: `%s@%s`\n' "${image%:*}" "$digest" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-aws:
+    needs: test-build-publish
+    if: github.ref == 'refs/heads/main' && vars.AWS_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: nvda-aws-deploy
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: Check whether this commit is still current
+        id: branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$latest" == "$GITHUB_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "A newer commit is already on main. Skipping deployment."
+          fi
+      - name: Obtain temporary AWS credentials
+        if: steps.branch.outputs.current == 'true'
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: nvda-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Deploy the published digest and verify readiness
+        if: steps.branch.outputs.current == 'true'
+        shell: bash
+        env:
+          APP_IMAGE: ${{ needs.test-build-publish.outputs.image }}
+          INSTANCE_ID: ${{ vars.AWS_INSTANCE_ID }}
+        run: |
+          : "${APP_IMAGE:?Missing published image}" "${INSTANCE_ID:?Set AWS_INSTANCE_ID}"
+          parameters=$(jq -nc --arg image "$APP_IMAGE" '{Image: [$image]}')
+          command_id=$(aws ssm send-command --document-name NVDA-DeployApp \
+            --instance-ids "$INSTANCE_ID" --parameters "$parameters" \
+            --timeout-seconds 120 --query Command.CommandId --output text)
+          echo "Waiting for SSM command $command_id"
+
+          for _ in {1..135}; do
+            if invocation=$(aws ssm get-command-invocation --command-id "$command_id" \
+              --instance-id "$INSTANCE_ID" --query '{status:Status,detail:StatusDetails,code:ResponseCode}' \
+              --output json 2>&1); then
+              case "$(jq -r .status <<< "$invocation")" in
+                Success) jq -e '.code == 0' <<< "$invocation"; exit ;;
+                Pending|InProgress|Delayed|Cancelling) ;;
+                *) jq -c . <<< "$invocation" >&2; exit 1 ;;
+              esac
+            elif [[ "$invocation" != *"(InvocationDoesNotExist)"* ]]; then
+              printf '%s\n' "$invocation" >&2
+              exit 1
+            fi
+            sleep 5
+          done
+
+          echo "Timed out waiting for SSM command $command_id" >&2
+          exit 1

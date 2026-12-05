@@ -1,0 +1,14 @@
+{$SETUP_HOSTNAME} {
+    header Strict-Transport-Security "max-age=31536000"
+    redir / /setup 302
+    @setup path /setup /setup/status
+    handle @setup {
+        request_body {
+            max_size 8KB
+        }
+        reverse_proxy 127.0.0.1:8000
+    }
+    handle {
+        respond 404
+    }
+}
