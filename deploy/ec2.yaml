@@ -86,7 +86,7 @@ Resources:
             Condition:
               StringEquals:
                 'token.actions.githubusercontent.com:aud': sts.amazonaws.com
-                'token.actions.githubusercontent.com:sub': repo:lioncovehx/nvda-22I-0783:ref:refs/heads/main
+                'token.actions.githubusercontent.com:sub': repo:lioncovehx@114876896/nvda-22I-0783@1484418501:ref:refs/heads/main
       Policies:
         - PolicyName: deploy-one-app
           PolicyDocument:
