@@ -1,4 +1,66 @@
 # NVDA Market Intelligence
+
+## Operator quickstart
+
+### Offline deployment
+
+Run from the repository root with Git, Docker Engine, Docker Compose v2, Make and curl. The first build downloads the base and monitoring images and Python dependencies. The image verifies and restores the NVDA CSV from the packaged DVC object.
+
+```sh
+[ -e .env ] || (umask 077 && cp .env.example .env)
+# Edit .env to set your ROLL_NO and DATA_MODE=offline.
+docker compose up --build -d
+docker compose ps
+curl -fsS http://127.0.0.1:8000/ready
+make test
+make train
+curl -fsSG --data-urlencode 'query=up{job="nvda"}' http://127.0.0.1:9090/api/v1/query
+```
+
+Compose reads the private, ignored `.env` directly. Keep real tokens and any Slack webhook in that file with mode `600`. Wait for the app to become healthy before checking readiness. Offline training reproduces the two chronological runs and publishes the passing model. Grafana's **NVDA replay operations** dashboard is at [localhost:3000](http://127.0.0.1:3000).
+
+### Replay deployment
+
+At the instructor's replay window, edit the private `.env` to set `DATA_MODE=replay`, `ROLL_NO`, `SESSION_ID`, `MARKET_API_URL` (the base URL) and `MARKET_API_TOKEN` to the issued settings. Start the built app with the updated configuration.
+
+```sh
+docker compose up -d --force-recreate app
+curl -fsS http://127.0.0.1:8000/agent/status
+```
+
+The app polls automatically. `WAITING` awaits an OPEN release. `OPEN` validates the event data and submits a prediction or an abstention. When available, the original receipt is recorded in `last_receipt_id`. `CLOSED` and `FINISHED` allow pending receipt and evidence processing. Run a single replay app instance for the session. The optional `make train` command in replay evaluates the visible snapshot. The background worker handles automatic retraining and promotion.
+
+| Local endpoint | Expected response and action |
+| --- | --- |
+| `GET /health` | Liveness. If unavailable, check `docker compose ps` and app logs. |
+| `GET /ready` | 200 with the model version, or 503 if readiness checks fail. Check the dataset, active model and runtime mount if 503 persists. |
+| `GET /agent/status` | Current phase, last action, model version, drift and last receipt. Check here first when investigating replay progress. |
+| `GET /prediction/latest` | Most recent attempted prediction or abstention, or 404 before the first attempt. Check status for receipt confirmation. |
+| `GET /metrics` | Prometheus exposition for validation, drift, submissions, latency and retraining. Check Prometheus and Grafana after generating activity. |
+
+### Local mock and recovery
+
+For host development use a Python 3.12 virtual environment and install `requirements.txt` there with `python -m pip install -r requirements.txt`. Use the DVC CLI to restore `data/nvda.csv` from the packaged store.
+
+```sh
+dvc pull
+python -m pytest -q
+# Terminal 1
+ROLL_NO=demo SESSION_ID=mock-session MARKET_API_TOKEN=mock-token DATASET_PATH=data/nvda.csv \
+  python -m uvicorn --app-dir tests mock_market:create_mock --factory --port 8001
+# Terminal 2
+ROLL_NO=demo DATA_MODE=replay SESSION_ID=mock-session MARKET_API_TOKEN=mock-token \
+  MARKET_API_URL=http://127.0.0.1:8001 DATASET_PATH=data/nvda.csv EVIDENCE_PATH="$(mktemp -d)" \
+  python -m uvicorn src.api:app --port 8002
+# Terminal 3. Repeat after the app observes each phase.
+curl -fsS -X POST -H 'Authorization: Bearer mock-token' http://127.0.0.1:8001/mock/advance
+curl -fsS http://127.0.0.1:8002/agent/status
+```
+
+The third advance exposes an invalid bar. Inspect the abstention and validation metrics before advancing to the corrected snapshot. Mock receipts and selection metrics describe development checks. Live replay and Slack delivery have separate evidence.
+
+Compose mounts `./runtime` for local SQLite outboxes, model artifacts and lineage. Keep the mount and the same roll number, mode and session ID across restarts. Each new candidate run manifest under `sessions/<id>/runs/` points to `data_path` relative to the session directory. Its bytes hash to `data_sha256` even after the visible history changes. The manifest also records the model digest, MLflow run ID and fitting and selection dates. See the [manual model recovery procedure](DECISIONS.md#model-recovery).
+
 ## Student pack v2.0 | Four-hour individual MLOps engineering challenge
 
 **Assessment:** 100 marks • **Deployment:** Docker Compose • **Stock:** NVIDIA (NVDA) only • **Submission:** individual GitHub repository and automated prediction API
