@@ -2,12 +2,13 @@
 import json
 
 from src.agent import Agent, load
+from src.setup import HostedSetup
 from src.data import read_csv, snapshot_hash
 from src.model import InsufficientData, train, publish
 
 
 def main():
-    agent = Agent.from_env()
+    agent = HostedSetup.from_env().restore() or Agent.from_env()
     if agent.mode == "replay":
         bars = agent.visible_history().get("bars")
         if not bars:

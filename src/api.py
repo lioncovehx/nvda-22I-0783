@@ -5,7 +5,11 @@ import json
 import math
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+
+from .setup import Activation, HostedSetup, PAGE
 
 
 def _metrics(agent):
@@ -70,18 +74,44 @@ def _from_env():
     return Agent.from_env()
 
 
-def create_app(agent_factory=_from_env):
+def create_app(agent_factory=_from_env, setup_factory=HostedSetup.from_env):
     @asynccontextmanager
     async def lifespan(app):
-        agent = agent_factory()
+        app.state.setup = setup_factory()
+        agent = app.state.setup.restore() or agent_factory()
         app.state.agent = agent
         agent.start()
         try:
             yield
         finally:
-            agent.stop()
+            app.state.agent.stop()
 
     app = FastAPI(lifespan=lifespan)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        if request.url.path == "/setup":
+            return JSONResponse({"detail": "Check the form fields."}, status_code=422)
+        return await request_validation_exception_handler(request, exc)
+
+    @app.get("/setup", response_class=HTMLResponse, include_in_schema=False)
+    async def setup_page(request: Request):
+        if not request.app.state.setup.enabled:
+            raise HTTPException(404)
+        return HTMLResponse(PAGE, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                                           "X-Frame-Options": "DENY"})
+
+    @app.get("/setup/status", include_in_schema=False)
+    async def setup_status(request: Request):
+        setup = request.app.state.setup
+        if not setup.enabled:
+            raise HTTPException(404)
+        agent = request.app.state.agent
+        return {"configured": agent.mode == "replay", "state": agent.status()["state"]}
+
+    @app.post("/setup", include_in_schema=False)
+    async def activate(request: Request, body: Activation):
+        return request.app.state.setup.activate(request.app, body)
 
     @app.get("/health")
     def health(request: Request):
