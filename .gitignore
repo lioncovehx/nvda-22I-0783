@@ -6,3 +6,6 @@ data/raw/
 runtime/
 mlruns/
 mlflow.db*
+
+/research/
+/env.example.txt
