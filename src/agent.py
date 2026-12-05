@@ -34,9 +34,10 @@ class Agent:
     def from_env(cls):
         return cls(os.environ)
 
-    def __init__(self, env):
+    def __init__(self, env, *, http=requests):
         from src.adapt import Adapter, DriftPolicy, FROZEN_DRIFT_POLICY
 
+        self.http = http
         self.roll = env.get("ROLL_NO", "")
         self.mode = env.get("DATA_MODE", "offline")
         self.session = env.get("SESSION_ID", "") if self.mode == "replay" else ""
@@ -63,7 +64,7 @@ class Agent:
             if original:
                 shutil.copytree(self.seed / "models",self.root / "models",dirs_exist_ok=True)
                 model.publish(self.root,original)
-        self.delivery = Delivery(self.base,self.roll,self.session,self.url,self.token)
+        self.delivery = Delivery(self.base,self.roll,self.session,self.url,self.token,http=http)
         self.adapter = Adapter(self.root, self.delivery, drift_policy)
         self.saved = load(self.root / "listener.json", {})
         self.halt = threading.Event()
@@ -89,7 +90,7 @@ class Agent:
             return False
 
     def _get(self, path, *, timeout=3):
-        response = requests.get(self.url + path, headers={"Authorization":"Bearer " + self.token},
+        response = self.http.get(self.url + path, headers={"Authorization":"Bearer " + self.token},
                                 timeout=timeout, allow_redirects=False)
         if response.status_code in (401,403):
             raise PermissionError("Instructor rejected credentials or identity")

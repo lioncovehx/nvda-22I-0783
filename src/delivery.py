@@ -34,7 +34,8 @@ def _epoch(value):
 
 
 class Delivery:
-    def __init__(self, root: Path, roll_no: str, session_id: str, base_url="", token=""):
+    def __init__(self, root: Path, roll_no: str, session_id: str, base_url="", token="", *, http=requests):
+        self.http = http
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.roll_no = roll_no
@@ -250,7 +251,7 @@ class Delivery:
         delay = 1
         post_started = time.monotonic()
         try:
-            response = requests.post(self.base_url + endpoint, data=row["body"].encode(), allow_redirects=False,
+            response = self.http.post(self.base_url + endpoint, data=row["body"].encode(), allow_redirects=False,
                                      headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json"},
                                      timeout=timeout)
             http_status = response.status_code

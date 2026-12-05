@@ -3,12 +3,12 @@ from hmac import compare_digest
 import os
 from pathlib import Path
 from threading import Lock
-from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from .agent import Agent, load, save
+from .hosted_http import HostedHTTP, public_addresses, public_https_origin
 
 
 class Activation(BaseModel):
@@ -22,16 +22,10 @@ class HostedSetup:
     def __init__(self, env):
         self.env = dict(env)
         self.code = env.get("HOSTED_SETUP_CODE", "")
-        self.url = env.get("HOSTED_MARKET_API_URL", "").strip().rstrip("/")
         self.path = Path(env.get("EVIDENCE_PATH", "runtime")) / "hosted-replay.json"
         self.lock = Lock()
-        if (self.code or self.url) and len(self.code) < 24:
+        if self.code and len(self.code) < 24:
             raise ValueError("Hosted setup needs a strong code")
-        if self.url:
-            parts = urlsplit(self.url)
-            if (parts.scheme != "https" or not parts.hostname or parts.username
-                    or parts.password or parts.query or parts.fragment):
-                raise ValueError("Hosted setup needs an instructor HTTPS base URL")
 
     @classmethod
     def from_env(cls):
@@ -42,13 +36,12 @@ class HostedSetup:
         return bool(self.code) and self.env.get("DATA_MODE", "offline") == "offline"
 
     def _replay(self, config):
-        return Agent(self.env | config | {"DATA_MODE": "replay", "MARKET_API_URL": self.url})
+        return Agent(self.env | config | {"DATA_MODE": "replay"}, http=HostedHTTP())
 
     def restore(self):
         if self.enabled and self.path.is_file():
             config = load(self.path)
-            if config.pop("MARKET_API_URL") != self.url:
-                raise ValueError("Stored replay URL differs from the approved host configuration")
+            public_https_origin(config["MARKET_API_URL"])
             return self._replay(config)
         return None
 
@@ -57,10 +50,6 @@ class HostedSetup:
             raise HTTPException(404)
         if not compare_digest(body.setup_code.encode(), self.code.encode()):
             raise HTTPException(403, "Invalid setup code")
-        if not self.url:
-            raise HTTPException(503, "Waiting for the approved instructor API URL")
-        if body.api_url.strip().rstrip("/") != self.url:
-            raise HTTPException(400, "Use the instructor's approved API base URL")
         if not body.token.isascii() or any(not 33 <= ord(char) <= 126 for char in body.token):
             raise HTTPException(400, "Invalid token format")
         session = body.session_id.strip()
@@ -70,10 +59,15 @@ class HostedSetup:
         with self.lock:
             if self.path.exists():
                 raise HTTPException(409, "Replay has already been configured")
-            config = {"MARKET_API_TOKEN": body.token, "SESSION_ID": session}
+            url = body.api_url.strip().rstrip("/")
+            try:
+                public_addresses(public_https_origin(url).hostname)
+            except (OSError, ValueError):
+                raise HTTPException(400, "Enter a reachable public HTTPS API base URL") from None
+            config = {"MARKET_API_URL": url, "MARKET_API_TOKEN": body.token, "SESSION_ID": session}
             replacement = self._replay(config)
             # The existing atomic writer creates a private temporary file.
-            save(self.path, config | {"MARKET_API_URL": self.url})
+            save(self.path, config)
             app.state.agent.stop()
             app.state.agent = replacement
             replacement.start()
@@ -106,11 +100,9 @@ async function refresh() {
   const response = await fetch("/setup/status");
   if (!response.ok) return;
   const data = await response.json();
-  form.hidden = data.configured || !data.can_activate;
+  form.hidden = data.configured;
   if (data.configured) {
     status.textContent = "Replay configured. Listener state: " + data.state;
-  } else if (!data.can_activate) {
-    status.textContent = "Waiting for the approved instructor API URL.";
   }
 }
 form.addEventListener("submit", async (event) => {

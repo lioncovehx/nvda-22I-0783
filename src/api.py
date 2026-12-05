@@ -107,8 +107,7 @@ def create_app(agent_factory=_from_env, setup_factory=HostedSetup.from_env):
         if not setup.enabled:
             raise HTTPException(404)
         agent = request.app.state.agent
-        return {"configured": agent.mode == "replay", "can_activate": bool(setup.url),
-                "state": agent.status()["state"]}
+        return {"configured": agent.mode == "replay", "state": agent.status()["state"]}
 
     @app.post("/setup", include_in_schema=False)
     async def activate(request: Request, body: Activation):

@@ -32,7 +32,7 @@ aws cloudformation describe-stacks --region ap-southeast-2 --stack-name nvda-ope
 
 If the account restricts instance types, check Sydney eligibility with `aws ec2 describe-instance-types --region ap-southeast-2 --filters Name=free-tier-eligible,Values=true`. The 2 GiB t3.small is the smaller supported host.
 
-Point the hostname’s DNS A record to `PublicIPv4`. Supply the approved instructor API base URL in the host configuration before enabling browser setup.
+Point the hostname’s DNS A record to `PublicIPv4`.
 
 ## Bootstrap the host
 
@@ -67,7 +67,7 @@ openssl rand -hex 24
 nano .env
 ```
 
-Keep `DATA_MODE=offline`. Set `HOSTED_SETUP_CODE` to the generated code and add the exact instructor API base URL to `HOSTED_MARKET_API_URL` when it is issued. The page displays a waiting state until that URL is set. After changing the host environment file, recreate the app using its current digest. Add `SLACK_WEBHOOK_URL` on the host if alerts should reach the class channel.
+Keep `DATA_MODE=offline`. Set `HOSTED_SETUP_CODE` to the generated code. The instructor enters the API base URL, token and session ID directly on the public setup page. The browser accepts publicly reachable HTTPS destinations. After changing the host environment file, recreate the app using its current digest. Add `SLACK_WEBHOOK_URL` on the host if alerts should reach the class channel.
 
 ```bash
 chmod 600 .env .registry-key.pem
