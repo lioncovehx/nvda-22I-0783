@@ -1,0 +1,16 @@
+**
+!Dockerfile
+!requirements.txt
+!src/
+!src/**
+!tests/
+!tests/**
+!data/
+!data/nvda.csv.dvc
+!evidence/
+!evidence/dvc-store/
+!evidence/dvc-store/**
+!evidence/seed/
+!evidence/seed/**
+**/__pycache__
+**/.pytest_cache

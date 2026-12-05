@@ -1,0 +1,44 @@
+name: Test and publish
+on: [push]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  test-build-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build application image
+        run: docker build -t nvda-app:test .
+      - name: Run tests in the built image
+        run: docker run --rm -e ROLL_NO=ci -e DATA_MODE=offline nvda-app:test python -m pytest -q
+      - name: Check monitoring rules
+        run: |
+          docker run --rm --entrypoint promtool -v "$PWD/monitoring:/etc/prometheus:ro" prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
+          docker run --rm --entrypoint amtool -v "$PWD/monitoring:/monitoring:ro" prom/alertmanager:v0.28.1 check-config /monitoring/alertmanager-offline.yml
+      - name: Boot the offline stack and verify a real scrape
+        run: |
+          cp .env.example .env
+          docker compose up --build -d
+          curl --retry 30 --retry-delay 2 --retry-all-errors --fail http://localhost:8000/ready
+          curl --retry 30 --retry-delay 2 --retry-all-errors --fail http://localhost:9093/-/ready
+          curl --retry 30 --retry-delay 2 --retry-all-errors --fail -u admin:admin http://localhost:3000/api/dashboards/uid/nvda-operations > /tmp/dashboard.json
+          jq -e '.dashboard.panels | length == 6' /tmp/dashboard.json
+          for attempt in {1..20}; do
+            if curl -fsSG --data-urlencode 'query=up{job="nvda"}' http://localhost:9090/api/v1/query | jq -e '.data.result[0].value[1] == "1"'; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Collect diagnostics on failure
+        if: failure()
+        run: docker compose --env-file .env.example logs --tail=60 || true
+      - name: Publish tested commit image
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:sha-${GITHUB_SHA}"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag nvda-app:test "$image"
+          docker push "$image"

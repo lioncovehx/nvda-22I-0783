@@ -1,0 +1,15 @@
+groups:
+  - name: nvda
+    rules:
+      - alert: NvdaInvalidMarketData
+        expr: increase(nvda_data_validation_failures_total[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: NVDA market data failed validation in the last five minutes
+      - alert: NvdaDriftDetected
+        expr: nvda_drift_detected == 1
+        labels:
+          severity: warning
+        annotations:
+          summary: The NVDA agent detected model or market drift
