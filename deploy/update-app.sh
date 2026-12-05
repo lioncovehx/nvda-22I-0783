@@ -39,8 +39,7 @@ if [[ -n "$registry_auth" ]]; then
   }
   trap cleanup_auth EXIT
   printf '%s' "$registry_auth" | base64 -d \
-    | openssl pkeyutl -decrypt -inkey /opt/nvda/.registry-key.pem \
-      -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 \
+    | openssl cms -decrypt -binary -inform DER -inkey /opt/nvda/.registry-key.pem \
     | docker --config "$auth_config" login ghcr.io -u lioncovehx --password-stdin
   timeout 240 docker --config "$auth_config" pull "$image"
   cleanup_auth

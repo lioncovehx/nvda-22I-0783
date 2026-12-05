@@ -76,10 +76,11 @@ docker run -d --name nvda-edge --restart unless-stopped --network host \
   -e SETUP_HOSTNAME=guess.theworkpc.com \
   -v /opt/nvda/deploy/Caddyfile:/etc/caddy/Caddyfile:ro \
   -v nvda-caddy-data:/data -v nvda-caddy-config:/config caddy:2.10-alpine
-openssl pkey -in .registry-key.pem -pubout
+openssl req -new -x509 -key .registry-key.pem -out .registry-cert.pem -days 365 -subj /CN=nvda-ghcr-deploy
+cat .registry-cert.pem
 ```
 
-The last command prints the **public** encryption key. Copy that key for the Actions configuration. The matching private key stays on EC2 in `/opt/nvda/.registry-key.pem`.
+The last command prints the **public** encryption certificate. Copy that certificate for the Actions configuration. The matching private key stays on EC2 in `/opt/nvda/.registry-key.pem`.
 
 ## Enable deployment from Actions
 
@@ -91,7 +92,7 @@ aws ssm create-document --region ap-southeast-2 --name NVDA-DeployApp \
 gh variable set AWS_REGION --body ap-southeast-2
 gh variable set AWS_DEPLOY_ROLE_ARN --body REPLACE_DEPLOY_ROLE_ARN
 gh variable set AWS_INSTANCE_ID --body REPLACE_INSTANCE_ID
-gh variable set AWS_REGISTRY_PUBLIC_KEY < host-public.pem
+gh variable set AWS_REGISTRY_CERTIFICATE < host-certificate.pem
 gh variable set AWS_DEPLOY_ENABLED --body true
 ```
 
