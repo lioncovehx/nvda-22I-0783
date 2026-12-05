@@ -1,0 +1,38 @@
+{
+  "model_version": "nvda-f8f5f1d16e790f2b",
+  "model_sha256": "f8f5f1d16e790f2b684351443506b838f62fa0c5d3169a9e574b962bfc0c3022",
+  "model_path": "models/f8f5f1d16e790f2b684351443506b838f62fa0c5d3169a9e574b962bfc0c3022.joblib",
+  "data_sha256": "6037638e0fd9636d2809a520d7210c8c74c55f47d76f0d87f249b85ff44acbd8",
+  "data_version": "477f588",
+  "trained_through": "2017-11-02",
+  "mlflow_run_id": "9a4d121e9d344356b00f967ce9f9106a",
+  "metrics": {
+    "accuracy": 0.59375,
+    "brier": 0.23994085085944858,
+    "baseline_brier": 0.25060763888888893,
+    "coverage": 1.0,
+    "train_examples": 1188,
+    "validation_examples": 64,
+    "fit_seconds": 0.002429151000114871,
+    "balanced_accuracy": 0.5357142857142857,
+    "incumbent_brier": 0.24220105276397097
+  },
+  "gate": {
+    "passed": true,
+    "baseline_tolerance": 0.01,
+    "criterion": "Brier <= causal baseline + tolerance and strictly below incumbent if present",
+    "first_origin": "2017-11-03",
+    "last_target": "2018-02-07",
+    "metrics": {
+      "accuracy": 0.59375,
+      "brier": 0.23994085085944858,
+      "baseline_brier": 0.25060763888888893,
+      "coverage": 1.0,
+      "train_examples": 1188,
+      "validation_examples": 64,
+      "fit_seconds": 0.002429151000114871,
+      "balanced_accuracy": 0.5357142857142857,
+      "incumbent_brier": 0.24220105276397097
+    }
+  }
+}
