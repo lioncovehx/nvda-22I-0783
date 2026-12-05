@@ -1,0 +1,61 @@
+[
+  {
+    "run_id": "3be566193d2648d8b72601f5dbc8362f",
+    "status": "FINISHED",
+    "start_time": 1796449361426,
+    "end_time": 1796449361602,
+    "params": {
+      "model": "scaled-logistic",
+      "C": "0.03",
+      "lookback": "5",
+      "data_version": "3724a5c",
+      "data_sha256": "15b1bff775cbc0267c5cd64578bcde606fea220ff40acb47a87dcc4bc60af4b5",
+      "trained_through": "2016-10-24"
+    },
+    "metrics": {
+      "accuracy": 0.578125,
+      "brier": 0.24548983399779933,
+      "baseline_brier": 0.25381944444444443,
+      "coverage": 1.0,
+      "train_examples": 929.0,
+      "validation_examples": 64.0,
+      "fit_seconds": 0.005003751000003831,
+      "balanced_accuracy": 0.5178571428571429
+    },
+    "quality_decision": "passed",
+    "artifacts": [
+      "33116a01227d2350a2e0b2a48a97d6c9c846ad6c2630eeebbf75b3a291f7782a.joblib",
+      "3be566193d2648d8b72601f5dbc8362f.json"
+    ]
+  },
+  {
+    "run_id": "9a4d121e9d344356b00f967ce9f9106a",
+    "status": "FINISHED",
+    "start_time": 1796449361635,
+    "end_time": 1796449361816,
+    "params": {
+      "model": "scaled-logistic",
+      "C": "0.03",
+      "lookback": "5",
+      "data_version": "477f588",
+      "data_sha256": "6037638e0fd9636d2809a520d7210c8c74c55f47d76f0d87f249b85ff44acbd8",
+      "trained_through": "2017-11-02"
+    },
+    "metrics": {
+      "accuracy": 0.59375,
+      "brier": 0.23994085085944858,
+      "baseline_brier": 0.25060763888888893,
+      "coverage": 1.0,
+      "train_examples": 1188.0,
+      "validation_examples": 64.0,
+      "fit_seconds": 0.002429151000114871,
+      "balanced_accuracy": 0.5357142857142857,
+      "incumbent_brier": 0.24220105276397097
+    },
+    "quality_decision": "passed",
+    "artifacts": [
+      "9a4d121e9d344356b00f967ce9f9106a.json",
+      "f8f5f1d16e790f2b684351443506b838f62fa0c5d3169a9e574b962bfc0c3022.joblib"
+    ]
+  }
+]
