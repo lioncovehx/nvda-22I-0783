@@ -1,31 +1,30 @@
-"""One-time browser activation for a hosted, single-process listener."""
-from hmac import compare_digest
+"""Browser setup for a hosted, single-process replay listener."""
+from datetime import datetime
 import os
 from pathlib import Path
 from threading import Lock
+import time
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
+import requests
 
 from .agent import Agent, load, save
-from .hosted_http import HostedHTTP, public_addresses, public_https_origin
+from .hosted_http import HostedHTTP, public_https_origin
 
 
 class Activation(BaseModel):
     api_url: str = Field(max_length=512)
     token: str = Field(min_length=1, max_length=2048)
     session_id: str = Field(min_length=1, max_length=128)
-    setup_code: str = Field(min_length=1, max_length=128)
 
 
 class HostedSetup:
     def __init__(self, env):
         self.env = dict(env)
-        self.code = env.get("HOSTED_SETUP_CODE", "")
+        self.allow_browser = env.get("HOSTED_SETUP_ENABLED", "").lower() == "true"
         self.path = Path(env.get("EVIDENCE_PATH", "runtime")) / "hosted-replay.json"
         self.lock = Lock()
-        if self.code and len(self.code) < 24:
-            raise ValueError("Hosted setup needs a strong code")
 
     @classmethod
     def from_env(cls):
@@ -33,7 +32,7 @@ class HostedSetup:
 
     @property
     def enabled(self):
-        return bool(self.code) and self.env.get("DATA_MODE", "offline") == "offline"
+        return self.allow_browser and self.env.get("DATA_MODE", "offline") == "offline"
 
     def _replay(self, config):
         return Agent(self.env | config | {"DATA_MODE": "replay"}, http=HostedHTTP())
@@ -45,11 +44,17 @@ class HostedSetup:
             return self._replay(config)
         return None
 
+    @staticmethod
+    def can_activate(agent):
+        if agent.mode == "offline":
+            return True
+        cutoff = agent.saved.get("cutoff")
+        return (agent.saved.get("phase") == "FINISHED" and cutoff is not None
+                and datetime.fromisoformat(cutoff).timestamp() <= time.time())
+
     def activate(self, app, body):
         if not self.enabled:
             raise HTTPException(404)
-        if not compare_digest(body.setup_code.encode(), self.code.encode()):
-            raise HTTPException(403, "Invalid setup code")
         if not body.token.isascii() or any(not 33 <= ord(char) <= 126 for char in body.token):
             raise HTTPException(400, "Invalid token format")
         session = body.session_id.strip()
@@ -57,13 +62,26 @@ class HostedSetup:
             raise HTTPException(400, "Invalid session ID")
 
         with self.lock:
-            if self.path.exists():
-                raise HTTPException(409, "Replay has already been configured")
+            current = app.state.agent
+            if not self.can_activate(current):
+                raise HTTPException(409, "The current replay is active or finishing evidence")
+            if current.mode == "replay" and current.session == session:
+                raise HTTPException(409, "Enter a new replay session ID")
             url = body.api_url.strip().rstrip("/")
             try:
-                public_addresses(public_https_origin(url).hostname)
-            except (OSError, ValueError):
-                raise HTTPException(400, "Enter a reachable public HTTPS API base URL") from None
+                public_https_origin(url)
+                response = HostedHTTP().get(url + "/v1/session",
+                                            headers={"Authorization": "Bearer " + body.token},
+                                            timeout=4, allow_redirects=False)
+                response.raise_for_status()
+                details = response.json()
+            except (OSError, ValueError, requests.RequestException):
+                raise HTTPException(400, "Could not verify the API URL and token") from None
+            if (not isinstance(details, dict) or response.status_code != 200
+                    or (details.get("session_id"), details.get("symbol"), details.get("mode"))
+                        != (session, "NVDA", "REPLAY")
+                    or details.get("phase") not in ("WAITING", "OPEN", "CLOSED")):
+                raise HTTPException(400, "The API did not confirm an available NVDA replay with this session ID")
             config = {"MARKET_API_URL": url, "MARKET_API_TOKEN": body.token, "SESSION_ID": session}
             replacement = self._replay(config)
             # The existing atomic writer creates a private temporary file.
@@ -88,7 +106,6 @@ button{padding:.7rem 1rem;background:#1947a1;border:0;border-radius:6px;color:wh
 <label>Instructor API base URL<input name="api_url" type="url" maxlength="512" required></label>
 <label>Session ID<input name="session_id" maxlength="128" required></label>
 <label>API token<input name="token" type="password" maxlength="2048" required></label>
-<label>One-time setup code<input name="setup_code" type="password" maxlength="128" required></label>
 <button>Start replay</button>
 </form>
 <p role="status" id="status"></p></main>
@@ -100,7 +117,7 @@ async function refresh() {
   const response = await fetch("/setup/status");
   if (!response.ok) return;
   const data = await response.json();
-  form.hidden = data.configured;
+  form.hidden = !data.can_activate;
   if (data.configured) {
     status.textContent = "Replay configured. Listener state: " + data.state;
   }

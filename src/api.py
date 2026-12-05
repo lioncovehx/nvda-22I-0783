@@ -1,4 +1,5 @@
 """Local inspection API. Replay credentials stay inside the agent."""
+import asyncio
 from collections import Counter
 from contextlib import asynccontextmanager
 import json
@@ -107,11 +108,12 @@ def create_app(agent_factory=_from_env, setup_factory=HostedSetup.from_env):
         if not setup.enabled:
             raise HTTPException(404)
         agent = request.app.state.agent
-        return {"configured": agent.mode == "replay", "state": agent.status()["state"]}
+        return {"configured": agent.mode == "replay", "can_activate": setup.can_activate(agent),
+                "state": agent.status()["state"]}
 
     @app.post("/setup", include_in_schema=False)
     async def activate(request: Request, body: Activation):
-        return request.app.state.setup.activate(request.app, body)
+        return await asyncio.to_thread(request.app.state.setup.activate, request.app, body)
 
     @app.get("/health")
     def health(request: Request):

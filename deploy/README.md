@@ -55,7 +55,7 @@ aws ssm send-command --region ap-southeast-2 --instance-ids REPLACE_INSTANCE_ID 
   --query Command.CommandId --output text
 ```
 
-Inside the Session Manager shell, run `sudo -i`, then complete bootstrap. Share the generated setup code privately with the instructor. Keep the API token out of shell commands and use the HTTPS form when the instructor is ready.
+Inside the Session Manager shell, run `sudo -i`, then complete bootstrap. Keep the API token out of shell commands and use the HTTPS form when the instructor is ready.
 
 ```bash
 cloud-init status --wait
@@ -63,11 +63,10 @@ cd /opt/nvda
 umask 077
 test -f .env || cp .env.example .env
 test -s .registry-key.pem || openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out .registry-key.pem
-openssl rand -hex 24
 nano .env
 ```
 
-Keep `DATA_MODE=offline`. Set `HOSTED_SETUP_CODE` to the generated code. The instructor enters the API base URL, token and session ID directly on the public setup page. The browser accepts publicly reachable HTTPS destinations. After changing the host environment file, recreate the app using its current digest. Add `SLACK_WEBHOOK_URL` on the host if alerts should reach the class channel.
+Keep `DATA_MODE=offline`. Set `HOSTED_SETUP_ENABLED=true`. The instructor enters the API base URL, token and session ID directly on the public setup page. The browser accepts publicly reachable HTTPS destinations. After changing the host environment file, recreate the app using its current digest. Add `SLACK_WEBHOOK_URL` on the host if alerts should reach the class channel.
 
 ```bash
 chmod 600 .env .registry-key.pem
