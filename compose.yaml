@@ -1,5 +1,6 @@
 services:
   app:
+    restart: unless-stopped
     build: .
     environment:
       ROLL_NO: ${ROLL_NO:?Set ROLL_NO in .env}
@@ -26,6 +27,7 @@ services:
       timeout: 5s
       retries: 3
   prometheus:
+    restart: unless-stopped
     image: prom/prometheus:v3.5.0
     ports:
       - "127.0.0.1:9090:9090"
@@ -34,6 +36,7 @@ services:
       - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus:/prometheus
   grafana:
+    restart: unless-stopped
     image: grafana/grafana:12.1.1
     ports:
       - "127.0.0.1:3000:3000"
@@ -42,6 +45,7 @@ services:
       - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
       - grafana:/var/lib/grafana
   alertmanager:
+    restart: unless-stopped
     image: prom/alertmanager:v0.28.1
     entrypoint: ["/bin/sh", "/etc/nvda/start-alertmanager.sh"]
     environment:
