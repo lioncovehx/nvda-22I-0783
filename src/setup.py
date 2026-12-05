@@ -25,11 +25,13 @@ class HostedSetup:
         self.url = env.get("HOSTED_MARKET_API_URL", "").strip().rstrip("/")
         self.path = Path(env.get("EVIDENCE_PATH", "runtime")) / "hosted-replay.json"
         self.lock = Lock()
-        if self.code or self.url:
+        if (self.code or self.url) and len(self.code) < 24:
+            raise ValueError("Hosted setup needs a strong code")
+        if self.url:
             parts = urlsplit(self.url)
-            if (len(self.code) < 24 or parts.scheme != "https" or not parts.hostname
-                    or parts.username or parts.password or parts.query or parts.fragment):
-                raise ValueError("Hosted setup needs a strong code and the instructor HTTPS base URL")
+            if (parts.scheme != "https" or not parts.hostname or parts.username
+                    or parts.password or parts.query or parts.fragment):
+                raise ValueError("Hosted setup needs an instructor HTTPS base URL")
 
     @classmethod
     def from_env(cls):
@@ -55,6 +57,8 @@ class HostedSetup:
             raise HTTPException(404)
         if not compare_digest(body.setup_code.encode(), self.code.encode()):
             raise HTTPException(403, "Invalid setup code")
+        if not self.url:
+            raise HTTPException(503, "Waiting for the approved instructor API URL")
         if body.api_url.strip().rstrip("/") != self.url:
             raise HTTPException(400, "Use the instructor's approved API base URL")
         if not body.token.isascii() or any(not 33 <= ord(char) <= 126 for char in body.token):
@@ -86,7 +90,7 @@ label,input,button{display:block}label{margin:1rem 0}input{box-sizing:border-box
 button{padding:.7rem 1rem;background:#1947a1;border:0;border-radius:6px;color:white;font:inherit}button:disabled{opacity:.6}
 </style>
 <main><h1>NVDA replay setup</h1>
-<form autocomplete="off">
+<form autocomplete="off" hidden>
 <label>Instructor API base URL<input name="api_url" type="url" maxlength="512" required></label>
 <label>Session ID<input name="session_id" maxlength="128" required></label>
 <label>API token<input name="token" type="password" maxlength="2048" required></label>
@@ -102,9 +106,11 @@ async function refresh() {
   const response = await fetch("/setup/status");
   if (!response.ok) return;
   const data = await response.json();
+  form.hidden = data.configured || !data.can_activate;
   if (data.configured) {
-    form.hidden = true;
     status.textContent = "Replay configured. Listener state: " + data.state;
+  } else if (!data.can_activate) {
+    status.textContent = "Waiting for the approved instructor API URL.";
   }
 }
 form.addEventListener("submit", async (event) => {

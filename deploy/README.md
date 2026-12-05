@@ -55,31 +55,31 @@ aws ssm send-command --region ap-southeast-2 --instance-ids REPLACE_INSTANCE_ID 
   --query Command.CommandId --output text
 ```
 
-Inside the Session Manager shell, run `sudo -i`, then `cloud-init status --wait`. Authenticate Docker as root for the private package using an account with package read access. At the Docker password prompt enter a GitHub classic token with `read:packages`. Keep personal AWS keys on your workstation. Keep the package credential and configuration private on the host.
+Inside the Session Manager shell, run `sudo -i`, then complete bootstrap. Share the generated setup code privately with the instructor. Keep the API token out of shell commands and use the HTTPS form when the instructor is ready.
 
 ```bash
+cloud-init status --wait
 cd /opt/nvda
-docker login ghcr.io -u lioncovehx
 umask 077
 test -f .env || cp .env.example .env
+test -s .registry-key.pem || openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out .registry-key.pem
 openssl rand -hex 24
 nano .env
 ```
 
-Set `DATA_MODE=offline`, the roll number, `HOSTED_SETUP_CODE` to the generated code, and `HOSTED_MARKET_API_URL` to the exact approved HTTPS instructor base URL. Add `SLACK_WEBHOOK_URL` if alerts should reach the class channel. Exchange the one-time code with the instructor privately.
+Keep `DATA_MODE=offline`. Set `HOSTED_SETUP_CODE` to the generated code and add the exact instructor API base URL to `HOSTED_MARKET_API_URL` when it is issued. The page displays a waiting state until that URL is set. After changing the host environment file, recreate the app using its current digest. Add `SLACK_WEBHOOK_URL` on the host if alerts should reach the class channel.
 
 ```bash
-chmod 600 .env
+chmod 600 .env .registry-key.pem
 docker compose up -d prometheus grafana alertmanager
-bash deploy/update-app.sh 'ghcr.io/lioncovehx/nvda-22i-0783@sha256:REPLACE_DIGEST'
 docker run -d --name nvda-edge --restart unless-stopped --network host \
   -e SETUP_HOSTNAME=guess.theworkpc.com \
   -v /opt/nvda/deploy/Caddyfile:/etc/caddy/Caddyfile:ro \
   -v nvda-caddy-data:/data -v nvda-caddy-config:/config caddy:2.10-alpine
-curl -fsS http://127.0.0.1:8000/ready
+openssl pkey -in .registry-key.pem -pubout
 ```
 
-Confirm the setup page loads at `https://guess.theworkpc.com/setup` without a certificate warning. A successful one-time activation stores a private file under `runtime/` and restores that session on restart. Keep all hosted app replicas at one.
+The last command prints the **public** encryption key. Copy that key for the Actions configuration. The matching private key stays on EC2 in `/opt/nvda/.registry-key.pem`.
 
 ## Enable deployment from Actions
 
@@ -91,7 +91,8 @@ aws ssm create-document --region ap-southeast-2 --name NVDA-DeployApp \
 gh variable set AWS_REGION --body ap-southeast-2
 gh variable set AWS_DEPLOY_ROLE_ARN --body REPLACE_DEPLOY_ROLE_ARN
 gh variable set AWS_INSTANCE_ID --body REPLACE_INSTANCE_ID
+gh variable set AWS_REGISTRY_PUBLIC_KEY < host-public.pem
 gh variable set AWS_DEPLOY_ENABLED --body true
 ```
 
-Push the tested revision and verify that the deployment job finishes after image publication. Verify the setup status again after a host reboot. Preserve the runtime evidence before removing the stack at the end of the assignment.
+Push the tested revision and verify that the deployment job finishes after image publication. The job encrypts its short-lived, read-only GHCR token for the host. The host removes the temporary Docker login immediately after pulling the digest. Verify local `/ready` and the HTTPS setup page. Verify the setup status again after a host reboot. Preserve the runtime evidence before removing the stack at the end of the assignment.

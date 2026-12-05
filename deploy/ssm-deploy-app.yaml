@@ -6,10 +6,15 @@ parameters:
     description: Digest of an image published to the NVDA GitHub package.
     allowedPattern: '^ghcr\.io/lioncovehx/nvda-22i-0783@sha256:[0-9a-f]{64}$'
     interpolationType: ENV_VAR
+  RegistryAuth:
+    type: String
+    description: GitHub job credential encrypted with the deployment host public key.
+    allowedPattern: '^[a-zA-Z0-9+/]{512}$'
+    interpolationType: ENV_VAR
 mainSteps:
   - action: aws:runShellScript
     name: deployApp
     inputs:
       timeoutSeconds: "540"
       runCommand:
-        - 'exec /bin/bash /opt/nvda/deploy/update-app.sh "${SSM_Image:?Missing image digest from SSM}"'
+        - 'exec /bin/bash /opt/nvda/deploy/update-app.sh "${SSM_Image:?Missing image digest from SSM}" "${SSM_RegistryAuth:?Missing encrypted registry credential}"'

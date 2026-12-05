@@ -62,6 +62,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      packages: read
     concurrency:
       group: nvda-aws-deploy
       cancel-in-progress: false
@@ -92,9 +93,16 @@ jobs:
         env:
           APP_IMAGE: ${{ needs.test-build-publish.outputs.image }}
           INSTANCE_ID: ${{ vars.AWS_INSTANCE_ID }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          HOST_PUBLIC_KEY: ${{ vars.AWS_REGISTRY_PUBLIC_KEY }}
         run: |
           : "${APP_IMAGE:?Missing published image}" "${INSTANCE_ID:?Set AWS_INSTANCE_ID}"
-          parameters=$(jq -nc --arg image "$APP_IMAGE" '{Image: [$image]}')
+          : "${HOST_PUBLIC_KEY:?Set AWS_REGISTRY_PUBLIC_KEY}" "${REGISTRY_TOKEN:?Missing registry credential}"
+          encrypted=$(printf '%s' "$REGISTRY_TOKEN" | openssl pkeyutl -encrypt -pubin \
+            -inkey <(printf '%s\n' "$HOST_PUBLIC_KEY") \
+            -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 | base64 -w0)
+          parameters=$(jq -nc --arg image "$APP_IMAGE" --arg auth "$encrypted" \
+            '{Image: [$image], RegistryAuth: [$auth]}')
           command_id=$(aws ssm send-command --document-name NVDA-DeployApp \
             --instance-ids "$INSTANCE_ID" --parameters "$parameters" \
             --timeout-seconds 120 --query Command.CommandId --output text)

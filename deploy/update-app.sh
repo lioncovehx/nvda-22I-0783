@@ -2,6 +2,7 @@
 set -euo pipefail
 
 image=${1:-}
+registry_auth=${2:-}
 if [[ ! "$image" =~ ^ghcr\.io/[a-z0-9._-]+/[a-z0-9._-]+@sha256:[0-9a-f]{64}$ ]]; then
   echo "Pass a fully qualified GHCR image digest" >&2
   exit 2
@@ -28,7 +29,25 @@ update_app() {
       --retry-connrefused --max-time 3 --retry-max-time 45 http://127.0.0.1:8000/ready
 }
 
-timeout 240 docker pull "$image"
+if [[ -n "$registry_auth" ]]; then
+  auth_config=$(mktemp -d)
+  cleanup_auth() {
+    if [[ -f "$auth_config/config.json" ]]; then
+      unlink "$auth_config/config.json"
+    fi
+    rmdir "$auth_config"
+  }
+  trap cleanup_auth EXIT
+  printf '%s' "$registry_auth" | base64 -d \
+    | openssl pkeyutl -decrypt -inkey /opt/nvda/.registry-key.pem \
+      -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 \
+    | docker --config "$auth_config" login ghcr.io -u lioncovehx --password-stdin
+  timeout 240 docker --config "$auth_config" pull "$image"
+  cleanup_auth
+  trap - EXIT
+else
+  timeout 240 docker pull "$image"
+fi
 if update_app "$image"; then
   printf 'NVDA is ready on %s\n' "$image"
   exit 0

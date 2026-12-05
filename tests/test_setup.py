@@ -35,7 +35,7 @@ async def check_hosted_setup(tmp_path, monkeypatch):
             assert not path.exists()
             assert (await client.post("/setup", json=payload)).json() == {"configured": True}
             assert (await client.post("/setup", json=payload)).status_code == 409
-            assert (await client.get("/setup/status")).json() == {"configured": True, "state": "REPLAY"}
+            assert (await client.get("/setup/status")).json() == {"configured": True, "can_activate": True, "state": "REPLAY"}
             assert os.stat(path).st_mode & 0o777 == 0o600
             assert code not in path.read_text()
 
@@ -44,3 +44,23 @@ async def check_hosted_setup(tmp_path, monkeypatch):
         assert restarted.state.agent.status()["state"] == "REPLAY"
         assert restarted.state.agent.ready()
     assert started == ["offline", "replay", "replay"]
+
+def test_setup_page_can_wait_for_instructor_url(tmp_path, monkeypatch):
+    async def check():
+        app = create_app()
+        async with app.router.lifespan_context(app):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="https://setup.example") as client:
+                assert (await client.get("/setup")).status_code == 200
+                state = (await client.get("/setup/status")).json()
+                assert state == {"configured": False, "can_activate": False, "state": "OFFLINE"}
+                response = await client.post("/setup", json={
+                    "setup_code": "one-time-code-for-test-only", "api_url": "https://market.example",
+                    "token": "dummy", "session_id": "test",
+                })
+                assert response.status_code == 503
+    monkeypatch.setenv("ROLL_NO", "test")
+    monkeypatch.setenv("DATA_MODE", "offline")
+    monkeypatch.setenv("EVIDENCE_PATH", str(tmp_path))
+    monkeypatch.setenv("HOSTED_SETUP_CODE", "one-time-code-for-test-only")
+    monkeypatch.setenv("HOSTED_MARKET_API_URL", "")
+    asyncio.run(check())
