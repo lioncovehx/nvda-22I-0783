@@ -1,0 +1,89 @@
+{
+  "revision": "f0a328ac264272e8d0a8e655cf03b29f44ee027f",
+  "image_ids": {
+    "alertmanager": "sha256:91c01b3cec9b5b3071454a5bf13814e64127ed1601b9afd3b932559945fc9a5e",
+    "app": "sha256:b962a76e0dd337fb7b93b14a0575ebaffdefe9140c8309baf349702979fd4c0a",
+    "grafana": "sha256:0a7de979b3131ff29c2cdd8ffd040ee63cdfc863f70ec3902eec6c47edfc32fd",
+    "mock-market": "sha256:b962a76e0dd337fb7b93b14a0575ebaffdefe9140c8309baf349702979fd4c0a",
+    "prometheus": "sha256:a3bc50fcb50fb1409287c32773d8fe799f6cad5511c4ba3e2e851784e7a05026"
+  },
+  "started_at": "2026-12-05T06:44:22.096496+00:00",
+  "verified_at": "2026-12-05T06:44:40.172169+00:00",
+  "phases": [
+    {
+      "state": "WAITING",
+      "receipt_id": null
+    },
+    {
+      "state": "OPEN",
+      "receipt_id": "mock-evt-1"
+    },
+    {
+      "state": "CLOSED",
+      "receipt_id": "mock-evt-1"
+    },
+    {
+      "state": "OPEN",
+      "receipt_id": "mock-evt-2"
+    }
+  ],
+  "malformed_open_reason": "INVALID_DATA",
+  "baseline": {
+    "up{job=\"nvda\"}": [
+      1796453070.122,
+      "1"
+    ],
+    "nvda_predictions_total{status=\"PREDICTED\"}": [
+      1796453070.123,
+      "0"
+    ],
+    "nvda_predictions_total{status=\"ABSTAINED\"}": [
+      1796453070.123,
+      "0"
+    ],
+    "nvda_data_validation_failures_total": [
+      1796453070.124,
+      "0"
+    ],
+    "nvda_prediction_latency_seconds_count": [
+      1796453070.124,
+      "0"
+    ],
+    "nvda_prediction_latency_seconds_bucket{le=\"+Inf\"}": [
+      1796453070.125,
+      "0"
+    ]
+  },
+  "observed": {
+    "up{job=\"nvda\"}": [
+      1796453075.157,
+      "1"
+    ],
+    "nvda_predictions_total{status=\"PREDICTED\"}": [
+      1796453075.159,
+      "1"
+    ],
+    "nvda_predictions_total{status=\"ABSTAINED\"}": [
+      1796453075.16,
+      "1"
+    ],
+    "nvda_data_validation_failures_total": [
+      1796453075.161,
+      "1"
+    ],
+    "nvda_prediction_latency_seconds_count": [
+      1796453075.162,
+      "2"
+    ],
+    "nvda_prediction_latency_seconds_bucket{le=\"+Inf\"}": [
+      1796453075.163,
+      "2"
+    ]
+  },
+  "alertmanager": {
+    "name": "NvdaInvalidMarketData",
+    "state": "active",
+    "starts_at": "2026-12-05T06:44:39.169Z",
+    "receiver": "local"
+  }
+}
