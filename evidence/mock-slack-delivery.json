@@ -1,0 +1,101 @@
+{
+  "revision": "c1ab317a8cc0c21de8ce78574248e62ff54e7ce2",
+  "image_ids": {
+    "alertmanager": "sha256:91c01b3cec9b5b3071454a5bf13814e64127ed1601b9afd3b932559945fc9a5e",
+    "app": "sha256:b962a76e0dd337fb7b93b14a0575ebaffdefe9140c8309baf349702979fd4c0a",
+    "grafana": "sha256:0a7de979b3131ff29c2cdd8ffd040ee63cdfc863f70ec3902eec6c47edfc32fd",
+    "mock-market": "sha256:b962a76e0dd337fb7b93b14a0575ebaffdefe9140c8309baf349702979fd4c0a",
+    "prometheus": "sha256:a3bc50fcb50fb1409287c32773d8fe799f6cad5511c4ba3e2e851784e7a05026"
+  },
+  "started_at": "2026-12-05T07:19:17.568275+00:00",
+  "verified_at": "2026-12-05T07:19:35.648698+00:00",
+  "phases": [
+    {
+      "state": "WAITING",
+      "receipt_id": null
+    },
+    {
+      "state": "OPEN",
+      "receipt_id": "mock-evt-1"
+    },
+    {
+      "state": "CLOSED",
+      "receipt_id": "mock-evt-1"
+    },
+    {
+      "state": "OPEN",
+      "receipt_id": "mock-evt-2"
+    }
+  ],
+  "malformed_open_reason": "INVALID_DATA",
+  "baseline": {
+    "up{job=\"nvda\"}": [
+      1796455166.596,
+      "1"
+    ],
+    "nvda_predictions_total{status=\"PREDICTED\"}": [
+      1796455166.597,
+      "0"
+    ],
+    "nvda_predictions_total{status=\"ABSTAINED\"}": [
+      1796455166.598,
+      "0"
+    ],
+    "nvda_data_validation_failures_total": [
+      1796455166.599,
+      "0"
+    ],
+    "nvda_prediction_latency_seconds_count": [
+      1796455166.6,
+      "0"
+    ],
+    "nvda_prediction_latency_seconds_bucket{le=\"+Inf\"}": [
+      1796455166.6,
+      "0"
+    ]
+  },
+  "observed": {
+    "up{job=\"nvda\"}": [
+      1796455171.631,
+      "1"
+    ],
+    "nvda_predictions_total{status=\"PREDICTED\"}": [
+      1796455171.633,
+      "1"
+    ],
+    "nvda_predictions_total{status=\"ABSTAINED\"}": [
+      1796455171.634,
+      "1"
+    ],
+    "nvda_data_validation_failures_total": [
+      1796455171.635,
+      "1"
+    ],
+    "nvda_prediction_latency_seconds_count": [
+      1796455171.636,
+      "2"
+    ],
+    "nvda_prediction_latency_seconds_bucket{le=\"+Inf\"}": [
+      1796455171.637,
+      "2"
+    ]
+  },
+  "alertmanager": {
+    "name": "NvdaInvalidMarketData",
+    "state": "active",
+    "starts_at": "2026-12-05T07:19:34.169Z",
+    "receiver": "slack",
+    "slack_notifications": {
+      "attempted": 1,
+      "failed": 0
+    }
+  },
+  "slack_message": {
+    "evidence_source": "Redacted transcription of student screenshot",
+    "channel": "#nvda-22i-0783-alerts",
+    "sender": "NVDA Alertmanager (app)",
+    "displayed_time": "2026-12-05 12:19 Asia/Karachi",
+    "title": "FIRING · NvdaInvalidMarketData",
+    "body": "NVDA market data failed validation in the last five minutes"
+  }
+}
