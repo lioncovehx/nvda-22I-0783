@@ -115,12 +115,20 @@ class Agent:
             save(path,reply)
         return reply, path.relative_to(self.root).as_posix()
 
-    def _history(self,bars):
-        old = load(self.root / "visible.json")
-        if old is None:
-            old = read_csv(self.dataset)
-        combined = [b for b in old if b["date"] < bars[0]["date"]] + bars
-        save(self.root / "visible.json",combined)
+    def visible_history(self):
+        state = load(self.root / "visible.json", {})
+        # Legacy lists can contain joins made without continuity evidence.
+        return state if isinstance(state, dict) else {}
+
+    def _history(self, bars, *, next_session=None):
+        state = self.visible_history()
+        old = state.get("bars") or read_csv(self.dataset)
+        first = bars[0]["date"]
+        overlaps = any(bar["date"] == first for bar in old)
+        follows = old[-1]["date"] < first and state.get("next_session") == first
+        prefix = [bar for bar in old if bar["date"] < first] if overlaps or follows else []
+        combined = prefix + bars
+        save(self.root / "visible.json", {"bars": combined, "next_session": next_session})
         return combined
 
     def _settle(self,bars):
@@ -174,7 +182,7 @@ class Agent:
             trace(eid,"DRIFT_CHECK","SKIPPED",version,{"reason":reason})
         else:
             trace(eid,"VALIDATE","VALID",version,{"rows":len(bars),"snapshot":ref})
-            visible=self._history(bars)
+            visible=self._history(bars, next_session=s["next_session"])
             outcomes=self._settle(visible)
             drift=self.adapter.observe(eid,visible,outcomes,m)
             try:
@@ -279,7 +287,7 @@ class Agent:
         unhandled = [eid for eid in self.delivery.accepted_event_ids() if eid not in handled_ids]
         if not unhandled:
             return False
-        visible = load(self.root / "visible.json")
+        visible = self.visible_history().get("bars")
         if not visible:
             return False
         for eid in unhandled:
@@ -295,7 +303,11 @@ class Agent:
     def _adapt(self):
         cutoff = self.saved.get("cutoff")
         if cutoff is None or time.time() < datetime.fromisoformat(cutoff).timestamp():
-            self.adapter.work()
+            self.adapter.work(current_history_version=self._current_history_version)
+
+    def _current_history_version(self):
+        bars = self.visible_history().get("bars")
+        return snapshot_hash(bars) if bars else None
 
     def _loop(self,fn,interval):
         while not self.halt.is_set():

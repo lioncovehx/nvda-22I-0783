@@ -167,7 +167,7 @@ class Adapter:
                                 "request", check_id)
                 db.execute("UPDATE checks SET sent=1 WHERE event=?", (check_id,))
 
-    def work(self):
+    def work(self, *, current_history_version=None):
         """Advance one job. The OS releases the worker lock on termination."""
         with (self.root / "adapt.lock").open("a") as lock:
             try:
@@ -189,6 +189,8 @@ class Adapter:
             if job["state"] == "trained":
                 candidate, old = json.loads(job["trial"]), json.loads(job["old"])
             else:
+                if current_history_version is not None and current_history_version() != job["version"]:
+                    return False
                 bars = json.loads(job["bars"])
                 old = self._active()
                 old_version = old["model_version"] if old else None

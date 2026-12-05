@@ -9,7 +9,7 @@ from src.model import InsufficientData, train, publish
 def main():
     agent = Agent.from_env()
     if agent.mode == "replay":
-        bars = load(agent.root / "visible.json")
+        bars = agent.visible_history().get("bars")
         if not bars:
             raise SystemExit("Waiting for a validated replay snapshot")
         try:

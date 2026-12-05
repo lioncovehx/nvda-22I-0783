@@ -5,7 +5,7 @@ import pytest
 import requests
 
 from src import model
-from src.agent import Agent, load, save
+from src.agent import Agent, load
 from src.data import snapshot_hash
 from test_model import alternating_history
 from test_replay import market
@@ -30,7 +30,7 @@ def seeded_agent(market):
     incumbent, gate = model.train(initial, agent.root, snapshot_hash(initial))
     assert gate["passed"]
     model.publish(agent.root, incumbent)
-    save(agent.root / "visible.json", initial)
+    agent._history(initial)
     return agent, incumbent
 
 
