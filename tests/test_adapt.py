@@ -1,0 +1,66 @@
+from datetime import date, timedelta
+import json
+
+import pytest
+
+from src import adapt
+from src.delivery import Delivery
+from src.model import InsufficientData
+
+
+def history(n, high_volume_after):
+    return [dict(date=(date(2020, 1, 1) + timedelta(days=i)).isoformat(),
+                 open=100, high=101, low=99, close=100,
+                 volume=100 if i < high_volume_after else 10000)
+            for i in range(n)]
+
+
+def manifest(version, passed=True):
+    return dict(model_version=version, model_sha256=version, model_path=version,
+                data_version="snapshot", trained_through="2020-04-01",
+                mlflow_run_id="run", gate={"passed": passed}, metrics={"brier": 0.2})
+
+
+@pytest.mark.parametrize("passed", [True, False])
+def test_block_resume_and_keep_single_decision(tmp_path, monkeypatch, passed):
+    delivery = Delivery(tmp_path, "test", "replay")
+    root = tmp_path / "models"
+    a = adapt.Adapter(root, delivery)
+    active = root / "active.json"
+    active.write_text(json.dumps(manifest("incumbent")))
+    calls = []
+
+    def train(bars, path, version, old):
+        assert old["model_version"] == "incumbent"
+        calls.append(len(bars))
+        if len(calls) == 1:
+            raise InsufficientData("12 labels required")
+        candidate = manifest("candidate", passed)
+        return candidate, candidate["gate"]
+
+    monkeypatch.setattr(adapt.model, "train", train)
+    monkeypatch.setattr(adapt.model, "publish", lambda _, m: active.write_text(json.dumps(m)))
+    assert a.observe("one", history(81, 61), [])
+    assert a.observe("one", history(81, 61), [])
+    assert a.work() and not a.work()
+    a = adapt.Adapter(root, delivery)
+    assert not a.work()
+    assert a.observe("two", history(82, 61), [])
+    assert a.work() and not a.work()
+    assert calls == [81, 82]
+    assert json.loads(active.read_text())["model_version"] == ("candidate" if passed else "incumbent")
+    logs = [json.loads(line) for line in (tmp_path / "agent_events.jsonl").read_text().splitlines()]
+    assert sum(r["action"] == "DRIFT_CHECK" for r in logs) == 2
+    assert sum(r["action"] == "RETRAIN_REQUESTED" for r in logs) == 1
+    assert any(r["outcome"] == "BLOCKED" for r in logs)
+    last = logs[-1]
+    assert last["action"] == ("PROMOTE" if passed else "REJECT")
+    assert last["event_id"] == "one"
+    assert last["details"]["old_model_sha256"] == "incumbent"
+    assert last["details"]["serving_sha256"] == ("candidate" if passed else "incumbent")
+
+
+def test_performance_alert_requires_matured_sample():
+    bars = history(90, 100)
+    assert not adapt.drift_stats(bars, [1.0] * 11, manifest("old"))["alerts"]
+    assert adapt.drift_stats(bars, [1.0] * 12, manifest("old"))["alerts"] == ["performance"]
