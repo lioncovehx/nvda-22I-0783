@@ -29,6 +29,26 @@ def load(path, default=None):
     return json.loads(path.read_bytes()) if path.is_file() else default
 
 
+def discover_session(url, token, http=requests):
+    """Read the instructor's authoritative session ID before creating replay state."""
+    try:
+        response = http.get(url + "/v1/session", headers={"Authorization": "Bearer " + token},
+                            timeout=4, allow_redirects=False)
+        response.raise_for_status()
+        details = response.json()
+    except (OSError, ValueError, requests.RequestException):
+        raise ValueError("Could not verify the API URL and token") from None
+    if not isinstance(details, dict) or response.status_code != 200:
+        raise ValueError("The API did not return a replay session")
+    session = details.get("session_id")
+    phase = details.get("phase")
+    if (not isinstance(session, str) or not session.strip() or any(ord(char) < 32 for char in session)
+            or (details.get("symbol"), details.get("mode")) != ("NVDA", "REPLAY")
+            or phase not in ("WAITING", "OPEN", "CLOSED", "FINISHED")):
+        raise ValueError("The API did not confirm a valid NVDA replay session")
+    return session, phase
+
+
 class Agent:
     @classmethod
     def from_env(cls):
@@ -45,13 +65,15 @@ class Agent:
         self.token = env.get("MARKET_API_TOKEN", "") if self.mode == "replay" else ""
         if not self.roll or self.mode not in ("offline", "replay"):
             raise ValueError("ROLL_NO and a valid DATA_MODE are required")
-        if self.mode == "replay" and not all([self.url, self.token, self.session]):
-            raise ValueError("Replay requires MARKET_API_URL, MARKET_API_TOKEN and SESSION_ID")
+        if self.mode == "replay" and not (self.url and self.token):
+            raise ValueError("Replay requires MARKET_API_URL and MARKET_API_TOKEN")
         drift_policy = FROZEN_DRIFT_POLICY if self.mode == "replay" else DriftPolicy.from_env(env)
         self.limit = int(env.get("BARS_LIMIT", "750"))
         self.interval = float(env.get("POLL_SECONDS", "5"))
         if not 1 <= self.limit <= 1500 or not math.isfinite(self.interval) or self.interval <= 0:
             raise ValueError("Invalid poll interval or bars limit")
+        if self.mode == "replay" and not self.session:
+            self.session, _ = discover_session(self.url, self.token, http)
         self.base = Path(env.get("EVIDENCE_PATH", "runtime"))
         key = hashlib.sha256(json.dumps([self.roll,self.mode,self.session]).encode()).hexdigest()[:24]
         self.root = self.base / "sessions" / key

@@ -23,14 +23,15 @@ async def check_hosted_setup(tmp_path, monkeypatch):
     monkeypatch.setenv("HOSTED_SETUP_ENABLED", "true")
     started = []
     monkeypatch.setattr(Agent, "start", lambda agent: started.append(agent.mode))
-    payload = {"api_url": url, "token": "private-test-token", "session_id": "demo"}
+    payload = {"api_url": url, "token": "private-test-token"}
+    server_session = "demo"
 
     def verify(_client, endpoint, *, headers, timeout, allow_redirects):
         response = requests.Response()
         response.status_code = 200 if headers["Authorization"] == "Bearer private-test-token" else 401
         assert endpoint == url + "/v1/session" and not allow_redirects
         return SimpleNamespace(status_code=response.status_code, raise_for_status=response.raise_for_status,
-                               json=lambda: {"session_id": payload["session_id"], "symbol": "NVDA",
+                               json=lambda: {"session_id": server_session, "symbol": "NVDA",
                                              "mode": "REPLAY", "phase": "WAITING"})
 
     monkeypatch.setattr("src.setup.HostedHTTP.get", verify)
@@ -40,12 +41,12 @@ async def check_hosted_setup(tmp_path, monkeypatch):
     async with app.router.lifespan_context(app):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="https://setup.example") as client:
             page = await client.get("/setup")
-            assert page.status_code == 200 and 'name="api_url"' in page.text and 'setup_code' not in page.text
+            assert page.status_code == 200 and 'name="api_url"' in page.text and 'session_id' not in page.text and 'setup_code' not in page.text
             assert (await client.get("/setup/status")).json() == {
                 "configured": False, "can_activate": True, "state": "OFFLINE"}
             assert (await client.post("/setup", json=payload | {"token": "wrong"})).status_code == 400
             assert (await client.post("/setup", json=payload | {"api_url": "http://instructor.example"})).status_code == 400
-            invalid = await client.post("/setup", json=payload | {"session_id": "x" * 129})
+            invalid = await client.post("/setup", json=payload | {"api_url": "x" * 513})
             assert invalid.status_code == 422 and payload["token"] not in invalid.text
             assert not path.exists()
             assert (await client.post("/setup", json=payload)).json() == {"configured": True}
@@ -57,7 +58,7 @@ async def check_hosted_setup(tmp_path, monkeypatch):
             assert (await client.post("/setup", json=payload)).status_code == 409
             app.state.agent.saved["cutoff"] = "2000-01-01T00:00:00Z"
             assert (await client.get("/setup/status")).json()["can_activate"]
-            payload["session_id"] = "second-session"
+            server_session = "second-session"
             assert (await client.post("/setup", json=payload)).status_code == 200
 
     restarted = create_app()

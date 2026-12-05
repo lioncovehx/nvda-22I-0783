@@ -311,3 +311,18 @@ def test_offline_app_makes_no_requests(market, monkeypatch):
             agent.work()
     asyncio.run(observe())
     assert not calls
+
+
+def test_env_replay_discovers_session_from_instructor(market, monkeypatch):
+    state, advance = market
+    monkeypatch.delenv("SESSION_ID")
+    agent = Agent.from_env()
+    assert agent.session == "mock-session"
+    assert agent.delivery.session_id == agent.session
+
+    advance()
+    agent.tick()
+    payload, receipt = state.predictions["evt-1"]
+    assert payload["session_id"] == agent.session
+    assert receipt["status"] == "ACCEPTED"
+    assert Agent.from_env().root == agent.root

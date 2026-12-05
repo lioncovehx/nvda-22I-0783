@@ -7,16 +7,14 @@ import time
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
-import requests
 
-from .agent import Agent, load, save
+from .agent import Agent, discover_session, load, save
 from .hosted_http import HostedHTTP, public_https_origin
 
 
 class Activation(BaseModel):
     api_url: str = Field(max_length=512)
     token: str = Field(min_length=1, max_length=2048)
-    session_id: str = Field(min_length=1, max_length=128)
 
 
 class HostedSetup:
@@ -57,31 +55,19 @@ class HostedSetup:
             raise HTTPException(404)
         if not body.token.isascii() or any(not 33 <= ord(char) <= 126 for char in body.token):
             raise HTTPException(400, "Invalid token format")
-        session = body.session_id.strip()
-        if not session or any(ord(char) < 32 for char in session):
-            raise HTTPException(400, "Invalid session ID")
 
         with self.lock:
             current = app.state.agent
             if not self.can_activate(current):
                 raise HTTPException(409, "The current replay is active or finishing evidence")
-            if current.mode == "replay" and current.session == session:
-                raise HTTPException(409, "Enter a new replay session ID")
             url = body.api_url.strip().rstrip("/")
             try:
                 public_https_origin(url)
-                response = HostedHTTP().get(url + "/v1/session",
-                                            headers={"Authorization": "Bearer " + body.token},
-                                            timeout=4, allow_redirects=False)
-                response.raise_for_status()
-                details = response.json()
-            except (OSError, ValueError, requests.RequestException):
-                raise HTTPException(400, "Could not verify the API URL and token") from None
-            if (not isinstance(details, dict) or response.status_code != 200
-                    or (details.get("session_id"), details.get("symbol"), details.get("mode"))
-                        != (session, "NVDA", "REPLAY")
-                    or details.get("phase") not in ("WAITING", "OPEN", "CLOSED")):
-                raise HTTPException(400, "The API did not confirm an available NVDA replay with this session ID")
+                session, phase = discover_session(url, body.token, HostedHTTP())
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from None
+            if phase == "FINISHED" or (current.mode == "replay" and current.session == session):
+                raise HTTPException(409, "The API is still serving the previous replay session")
             config = {"MARKET_API_URL": url, "MARKET_API_TOKEN": body.token, "SESSION_ID": session}
             replacement = self._replay(config)
             # The existing atomic writer creates a private temporary file.
@@ -104,7 +90,6 @@ button{padding:.7rem 1rem;background:#1947a1;border:0;border-radius:6px;color:wh
 <main><h1>NVDA replay setup</h1>
 <form autocomplete="off" hidden>
 <label>Instructor API base URL<input name="api_url" type="url" maxlength="512" required></label>
-<label>Session ID<input name="session_id" maxlength="128" required></label>
 <label>API token<input name="token" type="password" maxlength="2048" required></label>
 <button>Start replay</button>
 </form>

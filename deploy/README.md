@@ -66,7 +66,7 @@ test -s .registry-key.pem || openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_
 nano .env
 ```
 
-Keep `DATA_MODE=offline`. Set `HOSTED_SETUP_ENABLED=true`. The instructor enters the API base URL, token and session ID directly on the public setup page. The browser accepts publicly reachable HTTPS destinations. After changing the host environment file, recreate the app using its current digest. Add `SLACK_WEBHOOK_URL` on the host if alerts should reach the class channel.
+Keep `DATA_MODE=offline`. Set `HOSTED_SETUP_ENABLED=true`. The instructor enters the API base URL and token directly on the public setup page. The app reads the session ID from the instructor’s API. The browser accepts publicly reachable HTTPS destinations. After changing the host environment file, recreate the app using its current digest. Add `SLACK_WEBHOOK_URL` on the host if alerts should reach the class channel.
 
 ```bash
 chmod 600 .env .registry-key.pem

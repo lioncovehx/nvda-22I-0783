@@ -23,7 +23,7 @@ Compose reads the private, ignored `.env` directly. Keep real tokens and any Sla
 
 ### Replay deployment
 
-At the instructor's replay window, edit the private `.env` to set `DATA_MODE=replay`, `ROLL_NO`, `SESSION_ID`, `MARKET_API_URL` (the base URL) and `MARKET_API_TOKEN` to the issued settings. Start the built app with the updated configuration.
+At the instructor's replay window, edit the private `.env` to set `DATA_MODE=replay`, `ROLL_NO`, `MARKET_API_URL` (the base URL) and `MARKET_API_TOKEN` to the issued settings. Leave `SESSION_ID` empty to discover it from the authenticated session endpoint. Start the built app with the updated configuration.
 
 ```sh
 docker compose up -d --force-recreate app
@@ -73,6 +73,6 @@ The [AWS runbook](deploy/README.md) covers the EC2 host, HTTPS setup page and de
 
 Run the four Compose services on one always-on Linux host with persistent disk. The app polls the instructor's market API and submits predictions and evidence over outbound HTTPS. Alertmanager also needs outbound HTTPS to Slack. Prometheus and Grafana stay on the same host. The Compose ports are bound to loopback. Use SSH port forwarding for operator inspection if the host is remote. Confirm with the instructor which endpoint or access method they expect if they request remote verification.
 
-Keep the private `.env`, the `./runtime` bind mount and the named monitoring volumes on that host. Start from the submitted Git revision with `docker compose up --build -d`. Use offline mode to verify readiness before you receive the instructor's connection settings. Enable Docker at boot. Compose sets `restart: unless-stopped` to restart the services after a reboot. Verify the Compose services and `/ready` after recovery. Live mode requires the instructor's URL, token and session ID. Enable it through configuration when the instructor opens your assigned session. Keep only one listener running for a roll number and session.
+Keep the private `.env`, the `./runtime` bind mount and the named monitoring volumes on that host. Start from the submitted Git revision with `docker compose up --build -d`. Use offline mode to verify readiness before you receive the instructor's connection settings. Enable Docker at boot. Compose sets `restart: unless-stopped` to restart the services after a reboot. Verify the Compose services and `/ready` after recovery. Live mode needs the instructor’s URL and token. The app reads the session ID from the instructor’s API. Enable it through configuration when the instructor opens your assigned session. Keep only one listener running for a roll number and session.
 
 GitHub hosts the source revision and Actions runs. GHCR stores the tested image. Neither service runs the unattended Compose stack. Retain the runtime data for evidence collection, including after a container replacement.
