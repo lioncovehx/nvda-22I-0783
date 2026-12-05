@@ -135,22 +135,31 @@ def train(bars, root, data_version, incumbent=None):
     blob = output.getvalue()
     digest = hashlib.sha256(blob).hexdigest()
     model_path = Path("models") / (digest + ".joblib")
+    data = json.dumps(bars, sort_keys=True, ensure_ascii=False,
+                      separators=(",", ":"), allow_nan=False).encode()
+    data_hash = hashlib.sha256(data).hexdigest()
+    data_path = Path("training-data") / (data_hash + ".json")
+    try:
+        archived_data = (root / data_path).read_bytes()
+    except FileNotFoundError:
+        _atomic_write(root / data_path, data)
+    else:
+        if archived_data != data:
+            raise ValueError("Training data checksum mismatch")
     _atomic_write(root / model_path, blob)
-    data_hash = hashlib.sha256(json.dumps(bars, sort_keys=True, ensure_ascii=False,
-                                          separators=(",", ":"), allow_nan=False).encode()).hexdigest()
     client = MlflowClient(tracking_uri=f"sqlite:///{root / 'mlflow.db'}")
     experiment = client.get_experiment_by_name("NVDA")
     experiment_id = experiment.experiment_id if experiment else client.create_experiment(
         "NVDA", artifact_location=(root / "mlflow-artifacts").as_uri())
     run_id = client.create_run(experiment_id).info.run_id
     manifest = dict(model_version=f"nvda-{digest[:16]}", model_sha256=digest,
-                    model_path=model_path.as_posix(), data_sha256=data_hash,
+                    model_path=model_path.as_posix(), data_sha256=data_hash, data_path=data_path.as_posix(),
                     data_version=data_version, trained_through=dates[LOOKBACK + split - 1],
                     mlflow_run_id=run_id, metrics=metrics, gate=gate)
     try:
         for key, value in dict(model="scaled-logistic", C=0.03, lookback=LOOKBACK,
-                               data_version=data_version, data_sha256=data_hash,
-                               trained_through=manifest["trained_through"]).items():
+                               data_version=data_version, data_sha256=data_hash, data_path=manifest["data_path"],
+                               trained_through=manifest["trained_through"], selection_cutoff=gate["last_target"]).items():
             client.log_param(run_id, key, value)
         for key, value in metrics.items():
             client.log_metric(run_id, key, value)
