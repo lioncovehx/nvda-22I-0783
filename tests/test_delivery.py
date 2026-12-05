@@ -127,3 +127,46 @@ def test_crash_mid_request_preserves_audit_trail(monkeypatch, tmp_path):
     rows = list(map(json.loads, (tmp_path / "predictions.jsonl").read_text().splitlines()))
     assert rows[0]["error"] == "outcome unknown after interruption"
     assert rows[1]["receipt"]["receipt_id"] == "r1"
+
+
+@pytest.mark.parametrize("status", [401, 403, 409, 422])
+def test_terminal_prediction_responses_do_not_retry(monkeypatch, tmp_path, status):
+    clock = [10.]
+    calls = []
+    monkeypatch.setattr(delivery.time, "time", lambda: clock[0])
+
+    def post(*args, **kwargs):
+        calls.append(kwargs["data"])
+        return Reply(status)
+
+    monkeypatch.setattr(delivery.requests, "post", post)
+    client = service(tmp_path)
+    client.queue_prediction(payload(), 12)
+    assert client.flush_predictions("e1") == 0
+    clock[0] = 13.
+    assert service(tmp_path).flush_predictions(recover=True) == 0
+    assert len(calls) == 1
+
+
+def test_recovery_respects_cutoff_and_skips_never_attempted(monkeypatch, tmp_path):
+    clock = [10.]
+    calls = []
+    monkeypatch.setattr(delivery.time, "time", lambda: clock[0])
+
+    def post(*args, **kwargs):
+        calls.append(kwargs["data"])
+        return Reply(429, headers={"Retry-After": "5"}) if len(calls) == 1 else accepted(200)
+
+    monkeypatch.setattr(delivery.requests, "post", post)
+    client = service(tmp_path)
+    client.queue_prediction(payload("unattempted"), 11)
+    client.queue_prediction(payload(), 11)
+    assert client.flush_predictions("e1") == 0
+    restarted = service(tmp_path)
+    clock[0] = 14.
+    assert restarted.flush_predictions(recover=True, deadline_utc=20) == 0
+    clock[0] = 15.
+    assert restarted.flush_predictions(recover=True, deadline_utc=15) == 0
+    assert restarted.flush_predictions(recover=True, deadline_utc=20) == 1
+    assert restarted.flush_predictions(recover=True, deadline_utc=20) == 0
+    assert calls == [calls[0], calls[0]]

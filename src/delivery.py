@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+import hashlib
 import json
 import math
 import os
@@ -96,24 +97,27 @@ class Delivery:
 
     def trace(self, event_id, action, outcome, model_version, details, evidence_id=None):
         evidence_id = evidence_id or uuid.uuid4().hex
+        with self._db() as db:
+            self._trace(db, evidence_id, event_id, action, outcome, model_version, details)
+        return evidence_id
+
+    def _trace(self, db, evidence_id, event_id, action, outcome, model_version, details):
         payload = dict(schema_version="1.0", session_id=self.session_id, roll_no=self.roll_no,
                        evidence_id=evidence_id, timestamp_utc=_utc(), event_id=event_id,
                        action=action, outcome=outcome, model_version=model_version, details=details)
         body = _json(payload)
         if len(body.encode()) > 65536 or len(evidence_id) > 128:
             raise ValueError("operational evidence exceeds contract size")
-        with self._db() as db:
-            inserted = db.execute("""INSERT OR IGNORE INTO outbox(roll,session,kind,id,body,state)
-                                     VALUES (?,?,'evidence',?,?,?)""",
-                                  (*self.scope, evidence_id, body, "pending" if self.base_url else "local"))
-            if inserted.rowcount:
-                self._append(db, "agent_events.jsonl", payload)
-            else:
-                old = json.loads(db.execute("SELECT body FROM outbox WHERE roll=? AND session=? AND kind='evidence' AND id=?",
-                                            (*self.scope, evidence_id)).fetchone()[0])
-                if any(old[key] != val for key, val in payload.items() if key != "timestamp_utc"):
-                    raise ValueError("evidence ID already identifies different content")
-        return evidence_id
+        inserted = db.execute("""INSERT OR IGNORE INTO outbox(roll,session,kind,id,body,state)
+                                 VALUES (?,?,'evidence',?,?,?)""",
+                              (*self.scope, evidence_id, body, "pending" if self.base_url else "local"))
+        if inserted.rowcount:
+            self._append(db, "agent_events.jsonl", payload)
+        else:
+            old = json.loads(db.execute("SELECT body FROM outbox WHERE roll=? AND session=? AND kind='evidence' AND id=?",
+                                        (*self.scope, evidence_id)).fetchone()[0])
+            if any(old[key] != val for key, val in payload.items() if key != "timestamp_utc"):
+                raise ValueError("evidence ID already identifies different content")
 
     def prediction(self, event_id):
         with self._db() as db:
@@ -139,6 +143,12 @@ class Delivery:
                                  AND state='accepted' ORDER BY rowid""", self.scope)
             return [json.loads(row[0]) for row in rows]
 
+    def accepted_event_ids(self):
+        with self._db() as db:
+            rows = db.execute("""SELECT id FROM outbox WHERE roll=? AND session=? AND kind='prediction'
+                                 AND state='accepted' ORDER BY rowid""", self.scope)
+            return [row["id"] for row in rows]
+
     def metrics(self):
         with self._db() as db:
             rows = db.execute("""SELECT state, json_extract(body,'$.status') AS status, count(*) AS n,
@@ -150,37 +160,46 @@ class Delivery:
                 counts[row["status"]] = row["n"]
         return {"predictions": counts, "submission_failures": sum(row["failures"] for row in rows)}
 
-    def flush_predictions(self, event_id=None, recover=False):
-        return self._flush("prediction", event_id=event_id, recover=recover)
+    def flush_predictions(self, event_id=None, recover=False, *, deadline_utc=None, exclude_event_id=None):
+        return self._flush("prediction", event_id=event_id, cutoff=_epoch(deadline_utc),
+                           recover=recover, exclude_event_id=exclude_event_id)
 
     def flush_evidence(self, deadline_utc=None):
         return self._flush("evidence", cutoff=_epoch(deadline_utc))
 
-    def _flush(self, kind, *, event_id=None, cutoff=None, recover=False):
+    def _flush(self, kind, *, event_id=None, cutoff=None, recover=False, exclude_event_id=None):
         if not self.base_url:
+            return 0
+        now = time.time()
+        if cutoff is not None and now >= cutoff:
             return 0
         with self._db() as db:
             rows = db.execute("""SELECT rowid FROM outbox WHERE roll=? AND session=? AND kind=?
                                  AND state='pending' AND next_try<=? AND (? IS NULL OR id=?)
-                                 ORDER BY rowid""", (*self.scope, kind, time.time(), event_id, event_id)).fetchall()
+                                 AND (? IS NULL OR id!=?) AND (NOT ? OR attempts>0)
+                                 ORDER BY CASE WHEN ? THEN next_try ELSE 0 END, rowid LIMIT ?""",
+                              (*self.scope, kind, now, event_id, event_id, exclude_event_id,
+                               exclude_event_id, recover, recover, 1 if recover else -1)).fetchall()
         accepted = 0
         for row in rows:
             accepted += self._send(row[0], cutoff, recover)
         return accepted
 
     def _send(self, key, cutoff, recover):
-        now = time.time()
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
+            now = time.time()
             row = db.execute("SELECT * FROM outbox WHERE rowid=?", (key,)).fetchone()
             if row["state"] != "pending" or row["next_try"] > now:
                 return False
-            deadline = row["deadline"] if row["kind"] == "prediction" else cutoff
-            remaining = deadline - now if deadline is not None else 10
+            remaining = cutoff - now if cutoff is not None else 10
+            if row["kind"] == "prediction":
+                if recover:
+                    remaining = min(remaining, 2)
+                elif row["deadline"] is not None:
+                    remaining = min(remaining, row["deadline"] - now)
             if remaining <= 0:
-                if not (recover and row["kind"] == "prediction" and row["attempts"] > 0):
-                    return False
-                remaining = 2
+                return False
             interrupted = db.execute("SELECT attempt, started FROM inflight WHERE message=?", (key,)).fetchone()
             if interrupted:
                 record = self._attempt_record(row, interrupted["attempt"], None, None, "outcome unknown after interruption")
@@ -231,11 +250,17 @@ class Delivery:
                 self._append(db, self._log_name(row), self._attempt_record(row, attempt, http_status, receipt, error))
             state = "accepted" if receipt else ("pending" if retry else "rejected")
             # A slow older attempt cannot overwrite the response from a newer retry.
-            db.execute("""UPDATE outbox SET state=?, receipt=?, failures=failures+?, next_try=?
-                          WHERE rowid=? AND state!='accepted' AND (attempts=? OR ?=1)""",
-                       (state, _json(receipt) if receipt else None, int(receipt is None),
-                        time.time() + delay, key, attempt, int(receipt is not None)))
-        return receipt is not None
+            updated = db.execute("""UPDATE outbox SET state=?, receipt=?, failures=failures+?, next_try=?
+                                    WHERE rowid=? AND state!='accepted' AND (attempts=? OR ?=1)""",
+                                 (state, _json(receipt) if receipt else None, int(receipt is None),
+                                  time.time() + delay, key, attempt, int(receipt is not None)))
+            if receipt and updated.rowcount and prediction:
+                payload = json.loads(row["body"])
+                event_id = row["id"]
+                evidence_id = hashlib.sha256(_json([*self.scope, "SUBMIT", event_id]).encode()).hexdigest()
+                self._trace(db, evidence_id, event_id, "SUBMIT", "ACCEPTED", payload.get("model_version"),
+                            {"receipt_id": receipt["receipt_id"]})
+        return receipt is not None and bool(updated.rowcount)
 
     @staticmethod
     def _log_name(row):
