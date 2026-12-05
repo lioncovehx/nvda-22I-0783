@@ -2,47 +2,88 @@
 import fcntl
 import hashlib
 import json
+import math
+import os
 import sqlite3
 from contextlib import closing
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
 
 from . import model
-from .data import snapshot_hash
+from .data import read_csv, snapshot_hash
 
 
-def drift_stats(bars, losses, incumbent):
-    """Compare 20 recent returns with the preceding 60 and score matured forecasts."""
-    stats = dict(recent_window=20, reference_window=60, shift_threshold=1.0,
-                 performance_window=12, brier_margin=0.08, scores={}, alerts=[])
-    if len(bars) >= 81:
-        recent = bars[-81:]
+@dataclass(frozen=True)
+class DriftPolicy:
+    recent_window: int = 20
+    reference_window: int = 60
+    shift_threshold: float = 1.0
+    performance_window: int = 12
+    brier_margin: float = 0.08
+
+    @classmethod
+    def from_env(cls, env):
+        settings = asdict(FROZEN_DRIFT_POLICY)
+        for name, default in settings.items():
+            key = f"DRIFT_{name.upper()}"
+            raw = env.get(key)
+            if raw:
+                try:
+                    settings[name] = type(default)(raw)
+                except ValueError as exc:
+                    raise ValueError(f"Invalid {key}: expected {type(default).__name__}") from exc
+        return cls(**settings)
+
+    def __post_init__(self):
+        for name, minimum in (("recent_window", 1), ("reference_window", 2),
+                              ("performance_window", 1)):
+            value = getattr(self, name)
+            if type(value) is not int or value < minimum:
+                raise ValueError(f"DRIFT_{name.upper()} must be an integer of at least {minimum}")
+        if not math.isfinite(self.shift_threshold) or self.shift_threshold <= 0:
+            raise ValueError("DRIFT_SHIFT_THRESHOLD must be finite and positive")
+        if not 0 <= self.brier_margin <= 1:
+            raise ValueError("DRIFT_BRIER_MARGIN must be between 0 and 1")
+
+
+FROZEN_DRIFT_POLICY = DriftPolicy()
+
+
+def drift_stats(bars, losses, incumbent, policy=FROZEN_DRIFT_POLICY):
+    """Compare recent and reference means and score matured forecasts."""
+    stats = dict(asdict(policy), scores={}, alerts=[])
+    required_bars = policy.recent_window + policy.reference_window + 1
+    if len(bars) >= required_bars:
+        recent = bars[-required_bars:]
         returns = np.diff(np.log([b["close"] for b in recent]))
         volume = np.log1p([float(b["volume"]) for b in recent[1:]])
         for name, values, floor in (("returns", returns, 0.001),
                                     ("volatility", np.abs(returns), 0.001),
                                     ("volume", volume, 0.1)):
-            reference = values[:60]
-            score = abs(values[-20:].mean() - reference.mean()) / max(reference.std(), floor)
+            reference = values[:policy.reference_window]
+            shift = values[-policy.recent_window:].mean() - reference.mean()
+            score = abs(shift) / max(reference.std(), floor)
             stats["scores"][name] = float(score)
-            if score >= stats["shift_threshold"]:
+            if score >= policy.shift_threshold:
                 stats["alerts"].append(name)
-    if len(losses) >= 12 and incumbent:
+    if len(losses) >= policy.performance_window and incumbent:
         reference = incumbent["metrics"]["brier"]
-        latest = float(np.mean(losses[-12:]))
+        latest = float(np.mean(losses[-policy.performance_window:]))
         stats.update(reference_brier=reference, recent_brier=latest)
-        if latest >= reference + stats["brier_margin"]:
+        if latest >= reference + policy.brier_margin:
             stats["alerts"].append("performance")
     stats.update(visible_bars=len(bars), matured_losses=len(losses))
     return stats
 
 
 class Adapter:
-    def __init__(self, root, delivery):
+    def __init__(self, root, delivery, policy=FROZEN_DRIFT_POLICY):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.delivery = delivery
+        self.policy = policy
         with closing(self._db()) as db, db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, version TEXT, bars TEXT);
@@ -77,14 +118,15 @@ class Adapter:
         version = snapshot_hash(bars)
         check_id = event_id
         if settlement:
-            signature = json.dumps([settlement, version, model_sha256, len(losses), matured[-12:]], sort_keys=True)
+            signature = json.dumps([settlement, version, model_sha256, len(losses),
+                                    matured[-self.policy.performance_window:]], sort_keys=True)
             check_id = "settlement:" + self._id(event_id, signature)
         with closing(self._db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute("SELECT details FROM checks WHERE event=?", (check_id,)).fetchone()
             if existing:
                 return bool(json.loads(existing[0])["alerts"])
-            stats = drift_stats(bars, losses, incumbent)
+            stats = drift_stats(bars, losses, incumbent, self.policy)
             previous = db.execute("SELECT details FROM checks ORDER BY rowid DESC LIMIT 1").fetchone()
             previous_details = json.loads(previous[0]) if previous else {}
             previous_alerts = set(previous_details.get("alerts", []))
@@ -190,3 +232,11 @@ class Adapter:
             with closing(self._db()) as db, db:
                 db.execute("UPDATE jobs SET state=? WHERE event=?", (outcome, check_id))
             return True
+
+
+if __name__ == "__main__":
+    if os.environ.get("DATA_MODE", "offline") != "offline":
+        raise SystemExit("CSV drift diagnostic requires DATA_MODE=offline")
+    policy = DriftPolicy.from_env(os.environ)
+    bars = read_csv(os.environ.get("DATASET_PATH", "data/nvda.csv"))
+    print(json.dumps(drift_stats(bars, [], None, policy)))

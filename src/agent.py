@@ -35,7 +35,7 @@ class Agent:
         return cls(os.environ)
 
     def __init__(self, env):
-        from src.adapt import Adapter
+        from src.adapt import Adapter, DriftPolicy, FROZEN_DRIFT_POLICY
 
         self.roll = env.get("ROLL_NO", "")
         self.mode = env.get("DATA_MODE", "offline")
@@ -46,6 +46,7 @@ class Agent:
             raise ValueError("ROLL_NO and a valid DATA_MODE are required")
         if self.mode == "replay" and not all([self.url, self.token, self.session]):
             raise ValueError("Replay requires MARKET_API_URL, MARKET_API_TOKEN and SESSION_ID")
+        drift_policy = FROZEN_DRIFT_POLICY if self.mode == "replay" else DriftPolicy.from_env(env)
         self.limit = int(env.get("BARS_LIMIT", "750"))
         self.interval = float(env.get("POLL_SECONDS", "5"))
         if not 1 <= self.limit <= 1500 or not math.isfinite(self.interval) or self.interval <= 0:
@@ -63,7 +64,7 @@ class Agent:
                 shutil.copytree(self.seed / "models",self.root / "models",dirs_exist_ok=True)
                 model.publish(self.root,original)
         self.delivery = Delivery(self.base,self.roll,self.session,self.url,self.token)
-        self.adapter = Adapter(self.root,self.delivery)
+        self.adapter = Adapter(self.root, self.delivery, drift_policy)
         self.saved = load(self.root / "listener.json", {})
         self.halt = threading.Event()
         self.threads = []
